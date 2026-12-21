@@ -1,0 +1,10 @@
+# Demo-only policy for the synthetic, local MCP server. Production clients should
+# keep strict first-seen baseline ratification enabled.
+version: 1
+mode: enforce
+canary_mode: stealth
+review_timeout_seconds: 1
+pinning:
+  enabled: true
+  on_drift: review
+  strict_first_seen: false

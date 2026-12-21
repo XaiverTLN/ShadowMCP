@@ -1,8 +1,9 @@
 """Backward-compatible import shim for the installable :mod:`shadowmcp` package."""
 from __future__ import annotations
 
-from pathlib import Path
 import sys
+from pathlib import Path
+
 from shadowmcp import core as _core
 
 ROOT = Path(__file__).resolve().parent

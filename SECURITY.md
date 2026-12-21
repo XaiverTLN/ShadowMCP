@@ -1,0 +1,46 @@
+# Security policy
+
+## Scope
+
+ShadowMCP is a local MCP tool-call firewall. Its security boundary is the stdio proxy and the
+Python/ADK adapter callbacks. The wrapped server still runs with the operating-system permissions
+of the user who launched it. ShadowMCP does not sandbox child processes or enforce network egress
+after an operator approves a call.
+
+The healthcare RAG target under `examples/rag_healthcare_agent/` is intentionally vulnerable and
+uses synthetic data. It is a demo fixture, not part of the generic security primitives.
+
+## Reporting a vulnerability
+
+Please do not include credentials, patient data, or other private information in an issue. Report
+the affected version, a minimal reproduction with synthetic inputs, the expected behavior, and the
+observed behavior. For a report that should not be public, use the repository host's private
+vulnerability reporting feature when available.
+
+## Security controls
+
+- Stage 0 bounds nested payload inspection and creates NFKC, URL-decoded, path, Base64, hex, and IP
+  views before Stage 1 rules.
+- Stage 1 rules are deterministic. Stage 2 receives typed redactions and a nonce-delimited
+  untrusted payload; its verdict cannot lower the Stage 1 score.
+- Tool manifests are pinned by server and tool. Canonical hashes cover descriptions, schemas,
+  annotations, output schemas, and `_meta`; poison and cross-tool description scans run before a
+  manifest is returned.
+- SQLite uses WAL and immediate write transactions. Events are redacted and linked with a
+  SHA-256 hash chain. The audit command verifies retained links and the prune checkpoint.
+- Human reviews have a bounded timeout and fail closed. Review state is shared by the proxy and
+  dashboard through the local SQLite file.
+- The proxy starts children without ShadowMCP variables or common credential variables unless
+  explicitly named with `--pass-env`.
+- Local notification requests bind to IPv4 loopback, check Host and Origin, and require a fresh
+  bearer token. Remote alert webhooks require HTTPS, reject non-public DNS answers, disable
+  redirects, and send redacted metadata only.
+- Canary payloads are generated synthetic values and do not make network connections.
+
+## Deployment limits
+
+Keep the dashboard on `127.0.0.1`. Stage 2 sends redacted context to the selected provider, so use
+Ollama or disable Stage 2 when data must remain local. Generic MCP tools may perform network
+requests internally; enforce outbound network policy at the host or network boundary when SSRF or
+data egress must be prevented. Detection scores and OWASP mappings are design aids, not a security
+certification.

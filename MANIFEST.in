@@ -1,0 +1,3 @@
+include LICENSE README.md SPEC.md SECURITY.md THREAT_MODEL.md CONTRIBUTING.md CHANGELOG.md BENCHMARK.md shadowmcp.yaml.example
+recursive-include docs *.md
+recursive-include src/shadowmcp/data *.json

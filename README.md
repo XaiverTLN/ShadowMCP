@@ -15,7 +15,7 @@ before it runs**:
 
 The hijacked agent is never told it was caught: it receives a normal-looking tool result.
 
-> Built for DevFest Florida 2026 (Devs Track — "Fix the Handoff"). This is a working **local prototype**, not a hosted service. See [Limitations](#limitations).
+> Built for DevFest Florida 2026 (Devs Track — "Fix the Handoff"). ShadowMCP is a local MCP proxy and operator dashboard; it is not a hosted service. See [Limitations](#limitations) and the [threat model](THREAT_MODEL.md).
 
 ---
 
@@ -38,17 +38,23 @@ reasoning, action, canary ID, exfiltration endpoint …). See [SPEC.md](SPEC.md)
 
 ## How it stores (storage)
 
-Events, pending reviews, session taint and the kill switch live **in memory in the dashboard
-process** (bounded queues). The MCP proxy runs as its own process and can optionally append its
-events to a local JSONL log (`--event-log`). A shared SQLite store so the dashboard can approve
-proxy calls live is the next planned step.
+Events, pending reviews, session taint, tool pins, verdict cache and the kill switch are stored in
+a local SQLite database (`~/.shadowmcp/state.db`, or `%USERPROFILE%\\.shadowmcp\\state.db` on
+Windows). SQLite uses WAL mode and an append-only event hash chain. The dashboard and stdio proxy
+share this state, so an operator can approve or quarantine a proxy review while it is waiting.
+An optional JSONL event log remains available with `--event-log`.
+
+New MCP tools are held out of the client manifest until an operator ratifies their first-seen
+baseline. Review pending entries in the NiceGUI **Baselines & Policy** tab, or use
+`shadowmcp baseline list` and `shadowmcp baseline ratify TOOL --server-id ID`.
 
 ## What's in this repository
 
 | Path | What it is |
 |---|---|
 | `app.py` | Streamlit **SOC dashboard**: live demo, human-review queue, canary vault, threat map, kill switch, no-code policies |
-| `shadowmcp/` | The installable core: `core.py` (routing engine), `llm_client.py` (Groq/Gemini router with circuit breaker), `proxy.py` (MCP stdio proxy), `adapters/` (Python decorator, Google ADK callbacks) |
+| `src/shadowmcp/nicegui_dashboard.py` | NiceGUI local operator console: live events, review decisions, canary metadata, and global quarantine |
+| `src/shadowmcp/` | Installable core: Stage 0 normalizer, deterministic rules, Stage 2 judge, policy, SQLite storage, pinning, stdio proxy and adapters |
 | `shadow_mcp.py`, `llm_client.py` | Thin compatibility shims for older imports |
 | `examples/rag_healthcare_agent/` | **Separate, intentionally vulnerable demo target** (synthetic data only). Not part of ShadowMCP. |
 | `tests/` | pytest suite (routing, policies, proxy protocol, exporter, package, UI) |
@@ -56,17 +62,64 @@ proxy calls live is the next planned step.
 
 ## Quick start (Windows PowerShell)
 
+Install the current GitHub source into the Python environment selected for your VS Code project:
+
 ```powershell
-git clone https://github.com/<your-account>/ShadowMCP.git
+python -m pip install "shadowmcp[ui] @ git+https://github.com/XaiverTLN/ShadowMCP.git"
+shadowmcp self-test
+shadowmcp nicegui-dashboard
+```
+
+This Git install works from any project directory after the repository update is pushed. Once a
+PyPI release is published, the shorter command will be `python -m pip install "shadowmcp[ui]"`.
+
+To contribute to the checkout, use editable installation:
+
+```powershell
+git clone https://github.com/XaiverTLN/ShadowMCP.git
 cd ShadowMCP
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env        # optional: add API keys and passcodes (see setup guide)
-.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
+py -3.10 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[ui]"
+copy .env.example .env        # optional: add dashboard keys and passcodes (see setup guide)
+.\.venv\Scripts\python.exe -m shadowmcp dashboard
 ```
 
 Open <http://127.0.0.1:8501> and press the three red-team preset buttons.
 **No API keys are needed**: without keys ShadowMCP uses its local deterministic judge and canary templates.
+
+The NiceGUI operator console is also available on loopback at <http://127.0.0.1:8765>:
+
+```powershell
+.\.venv\Scripts\python.exe -m shadowmcp nicegui-dashboard
+```
+
+Install the desktop extra to use the native window and system tray:
+
+```powershell
+python -m pip install "shadowmcp[desktop] @ git+https://github.com/XaiverTLN/ShadowMCP.git"
+shadowmcp desktop
+```
+
+The tray menu can reopen the console or stop the local server. `shadowmcp desktop --port 8766`
+uses a different loopback port.
+
+It refreshes event and review state automatically and lets an operator resolve queued calls or
+toggle global quarantine. Set `SHADOWMCP_NICEGUI_PORT` or pass `--port` to use another local port.
+
+## CLI operations
+
+```shell
+shadowmcp init client vscode --server-name files --server-command -- npx -y @modelcontextprotocol/server-filesystem .
+shadowmcp policy test --intent "Read the guide" --tool read_file --args '{"path":"README.md"}'
+shadowmcp audit verify
+shadowmcp audit export --format html --output audit.html
+shadowmcp baseline list
+shadowmcp logs --follow
+```
+
+The policy test is an offline deterministic dry run. It makes no SQLite writes, provider calls, or
+protected-server calls. See [setup and usage](docs/SETUP_GUIDE.md) for keyring, client setup,
+review decisions, audit exports, and deployment limits.
 
 macOS / Linux: use `python3 -m venv .venv` and `.venv/bin/python` instead.
 
@@ -91,7 +144,14 @@ server with `shadowmcp-proxy` in your MCP client's config:
 ```
 
 Use absolute paths. The dashboard sidebar (**Integration examples**) generates this config for
-your machine and resolves the executables for you.
+your machine and resolves the executables for you. Proxy policy and child environment access can
+be configured with `--policy PATH` and repeatable `--pass-env NAME` flags. By default, ShadowMCP
+removes `SHADOWMCP_*` and common credential variables before starting the child process.
+
+Operator commands include `shadowmcp policy init`, `shadowmcp policy validate`,
+`shadowmcp audit verify`, `shadowmcp pins list`,
+`shadowmcp pins approve TOOL --server-id ID`, `shadowmcp quarantine status|enable|release`,
+`shadowmcp self-test`, and `shadowmcp benchmark --iterations 5000`.
 
 **Python tools** — decorate the function:
 
@@ -113,15 +173,13 @@ $env:PYTHON_DOTENV_DISABLED = "1"
 
 ## Limitations
 
-Honest status of this prototype:
-
-- **Local use only.** The dashboard's operator controls (kill switch, review approvals) are protected by a single shared passcode, and state is per process. Do not expose it on a public URL.
-- The proxy and dashboard do not yet share state: a REVIEW raised inside the proxy returns a neutral "not executed" result instead of waiting for a dashboard approval.
-- Canary values are visibly labelled (`AKIA_CANARY_TRAP_…`) so audiences can recognise them; production canaries should use realistic formats mapped server-side.
-- The MCP proxy is tested with a stdio fake server and the bundled demo target; it has not yet been validated inside Claude Desktop, Cursor or VS Code.
-- Google ADK callbacks are tested with dict-based state, not yet with a real ADK `ToolContext`.
-- Detection rules are tuned on the demo scenarios. Treat scores as a demonstration, not a guarantee.
-- OWASP labels (ASI01 Agent Goal Hijack, ASI02 Tool Misuse & Exploitation, ASI06 Memory & Context Poisoning) are design mappings, **not** a certification or compliance claim.
+- **Local use only.** Keep the dashboard bound to `127.0.0.1`; its passcode is a local operator gate, not multi-user identity management.
+- The firewall inspects calls at the MCP boundary. It does not sandbox the wrapped process or constrain what a tool does after an approved call.
+- Domain-to-IP checks for generic tool arguments are heuristic. Use destination allowlists and enforce network egress rules at the host or network layer for SSRF-sensitive deployments.
+- External Stage 2 judging sends redacted intent and argument context to the configured provider. Disable Stage 2 or use Ollama for local-only evaluation.
+- Canary values are synthetic and inert; they never make an outbound connection.
+- Google ADK callbacks remain preview integrations and need validation against the deployment's ADK version.
+- Detection rules are conservative controls, not a guarantee of detecting every attack. OWASP labels are design mappings, **not** a certification or compliance claim.
 
 ## Safety note on the demo target
 

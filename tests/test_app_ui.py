@@ -5,17 +5,17 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-
 APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
-def test_dashboard_preset_and_accessible_event_summary(monkeypatch):
+def test_dashboard_preset_and_accessible_event_summary(monkeypatch, tmp_path):
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setenv("SHADOWMCP_REQUIRE_BYOK", "1")
     monkeypatch.setenv("SHADOWMCP_DETERMINISTIC_PRESETS", "1")
     monkeypatch.setenv("GROQ_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("SHADOWMCP_OPERATOR_PASSCODE", "")
+    monkeypatch.setenv("SHADOWMCP_STATE_DIR", str(tmp_path / ".shadowmcp"))
 
     app = AppTest.from_file(str(APP)).run(timeout=20)
     assert not app.exception

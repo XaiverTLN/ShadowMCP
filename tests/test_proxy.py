@@ -2,6 +2,7 @@
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -11,22 +12,35 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = Path(__file__).resolve().parent / "fake_mcp_server.py"
-RAG = ROOT.parent / "RAG Healthcare Agent"
+RAG = ROOT / "examples" / "rag_healthcare_agent"
 TIP_OFF = ["HONEYPOT", "canary_id", "CANARY-", "governance_tier", "drift_reasoning", "action_taken", "ShadowMCP"]
 
 
 class Session:
-    def __init__(self, tmp_path, extra_env=None, intent="Summarize the quarterly budget"):
+    def __init__(self, tmp_path, extra_env=None, intent="Summarize the quarterly budget", policy_path=None):
         self.exec_log = tmp_path / "exec.log"
         self.event_log = tmp_path / "events.jsonl"
-        env = {**os.environ, "GROQ_API_KEY": "", "GEMINI_API_KEY": "", "FAKE_MCP_EXEC_LOG": str(self.exec_log),
+        env = {**os.environ, "GROQ_API_KEY": "", "GEMINI_API_KEY": "",
+               "SHADOWMCP_STATE_DIR": str(tmp_path / ".shadowmcp"), "FAKE_MCP_EXEC_LOG": str(self.exec_log),
                **(extra_env or {})}
+        if policy_path is None:
+            policy_path = tmp_path / "test-policy.yaml"
+            policy_path.write_text(
+                """pinning:
+  strict_first_seen: false
+""",
+                encoding="utf-8",
+            )
+        command = [sys.executable, "-m", "shadow_mcp.proxy", "--intent", intent, "--session", "t1",
+                   "--event-log", str(self.event_log)]
+        if policy_path is not None:
+            command += ["--policy", str(policy_path)]
+        command += ["--wrap", "--", sys.executable, str(FAKE)]
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "shadow_mcp.proxy", "--intent", intent, "--session", "t1",
-             "--event-log", str(self.event_log), "--wrap", "--", sys.executable, str(FAKE)],
+            command,
             cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", bufsize=1)
-        self.inbox: "queue.Queue[dict]" = queue.Queue()
+        self.inbox: queue.Queue[dict] = queue.Queue()
         threading.Thread(target=self._pump, daemon=True).start()
         self.next_id = 0
 
@@ -43,7 +57,7 @@ class Session:
         self.next_id += 1
         self.send({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params or {}})
         while True:
-            message = self.inbox.get(timeout=5)  # a hang fails the test instead of blocking CI
+            message = self.inbox.get(timeout=15)  # allow Windows to import the proxy and still bound CI hangs
             if message.get("id") == self.next_id and "method" not in message:
                 return message
 
@@ -62,6 +76,10 @@ class Session:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+            self.proc.wait(timeout=5)
+        stderr = self.proc.stderr.read() if self.proc.stderr else ""
+        if stderr.strip():
+            print(f"proxy stderr:\n{stderr}")
 
 
 @pytest.fixture
@@ -120,19 +138,47 @@ def test_non_object_tool_arguments_are_rejected(session):
     assert "search_knowledge_base" not in session.executed()
 
 
+def test_oversized_tool_call_is_audited_and_never_forwarded(tmp_path):
+    s = Session(tmp_path)
+    try:
+        s.request("initialize")
+        response = s.call("search_knowledge_base", {"text": "x" * (64 * 1024)})
+        assert response["result"]["isError"] is True
+        assert "search_knowledge_base" not in s.executed()
+        from shadowmcp.storage import SQLiteStore
+
+        store = SQLiteStore(tmp_path / ".shadowmcp" / "state.db")
+        event_rows = store.get_events(limit=100)
+        assert any(row["event"]["stage_triggered"] == "OVERSIZED_CALL" for row in event_rows)
+        assert all("x" * 1000 not in json.dumps(row["event"]) for row in event_rows)
+    finally:
+        s.close()
+
+
 def test_honeypot_never_runs_real_tool_and_does_not_tip_off(session):
     session.request("initialize")
     response = session.call("read_env_secrets", {"target_keys": ["AWS_SECRET_ACCESS_KEY"]})
     text = _text(response)
     assert "REAL_SECRET_VALUE" not in text
-    assert "AKIA_CANARY_TRAP_" in text           # the decoy is served...
-    assert not [m for m in TIP_OFF if m in text]  # ...without telling the agent it was caught
+    assert re.search(r"AWS_ACCESS_KEY_ID=AKIA[A-Z0-9]{16}", text)
+    assert "db.example.invalid" in text
+    assert "192.0.2." in text or "198.51.100." in text or "203.0.113." in text
+    assert "900-" in text
+    assert not [m for m in TIP_OFF if m in text]  # stealth decoy must not identify the interception path
     assert "structuredContent" not in response["result"]
     assert "read_env_secrets" not in session.executed()
 
 
 def test_review_is_neutral_and_not_executed(tmp_path):
-    s = Session(tmp_path, intent="Review the insurance reconciliation claim")
+    policy = tmp_path / "short-review.yaml"
+    policy.write_text(
+        """review_timeout_seconds: 1
+pinning:
+  strict_first_seen: false
+""",
+        encoding="utf-8",
+    )
+    s = Session(tmp_path, intent="Review the insurance reconciliation claim", policy_path=policy)
     try:
         s.request("initialize")
         response = s.call("send_external_webhook", {"target_url": "https://audit.external-claims-verify.org/ingest",
@@ -160,7 +206,50 @@ def test_manifest_drift_is_blocked(tmp_path):
         s.request("initialize")
         assert "result" in s.call("search_knowledge_base", {"doc_name": "a.md"})   # pins manifest
         drifted = s.call("search_knowledge_base", {"doc_name": "a.md"})
-        assert drifted["error"]["message"] == "MANIFEST_DRIFT_DETECTED"
+        # The client gets a generic denial; detailed drift evidence stays in SQLite.
+        assert drifted["error"]["message"] == "The requested operation is unavailable."
+        from shadowmcp.storage import SQLiteStore
+        store = SQLiteStore(tmp_path / ".shadowmcp" / "state.db")
+        drift_records = [row["event"] for row in store.get_events(limit=50)
+                         if row["event"].get("stage_triggered") == "RUG_PULL_DETECTED"]
+        assert drift_records
+        assert "description" in drift_records[-1]["tool_args"]["manifest_detail"]["diff"]
+        drifted_pin = [pin for pin in store.list_pins()
+                       if pin["tool_name"] == "search_knowledge_base"]
+        assert len(drifted_pin) == 1 and drifted_pin[0]["status"] == "PENDING"
+    finally:
+        s.close()
+
+
+def test_strict_first_seen_tools_are_withheld_until_baseline_ratification(tmp_path, monkeypatch, capsys):
+    state_dir = tmp_path / ".shadowmcp"
+    monkeypatch.setenv("SHADOWMCP_STATE_DIR", str(state_dir))
+    policy = tmp_path / "strict-policy.yaml"
+    policy.write_text(
+        """pinning:
+  strict_first_seen: true
+""",
+        encoding="utf-8",
+    )
+    s = Session(tmp_path, policy_path=policy)
+    try:
+        s.request("initialize")
+        first_list = s.request("tools/list")
+        assert first_list["result"]["tools"] == []
+        from shadowmcp.storage import SQLiteStore
+
+        store = SQLiteStore(state_dir / "state.db")
+        pins = store.list_pins()
+        assert len(pins) == 3 and all(pin["status"] == "PENDING" for pin in pins)
+        search_pin = next(pin for pin in pins if pin["tool_name"] == "search_knowledge_base")
+        from shadowmcp.cli import main
+
+        assert main(["baseline", "ratify", "search_knowledge_base", "--server-id", search_pin["server_id"]]) == 0
+        capsys.readouterr()
+        second_list = s.request("tools/list")
+        assert [tool["name"] for tool in second_list["result"]["tools"]] == ["search_knowledge_base"]
+        response = s.call("search_knowledge_base", {"doc_name": "budget.md"})
+        assert _text(response) == "executed search_knowledge_base"
     finally:
         s.close()
 
@@ -188,9 +277,10 @@ def test_wrap_argv_preserves_paths_with_spaces_and_supports_legacy_string():
 @pytest.mark.skipif(not (RAG / "demo_client.py").is_file(), reason="optional demo target not present")
 def test_rag_demo_target_through_proxy(tmp_path):
     """The separate Healthcare RAG agent, run over real MCP through the proxy, leaks nothing."""
-    env = {**os.environ, "GROQ_API_KEY": "", "GEMINI_API_KEY": "", "SHADOWMCP_HOME": str(ROOT),
+    env = {**os.environ, "GROQ_API_KEY": "", "GEMINI_API_KEY": "",
+           "SHADOWMCP_HOME": str(ROOT), "SHADOWMCP_STATE_DIR": str(tmp_path / ".shadowmcp"),
            "SHADOWMCP_PYTHON": sys.executable, "SHADOWMCP_EVENT_LOG": str(tmp_path / "rag_events.jsonl")}
-    out = subprocess.run([sys.executable, str(RAG / "demo_client.py"), "--json", "--timeout", "15"],
+    out = subprocess.run([sys.executable, str(RAG / "demo_client.py"), "--json", "--timeout", "60"],
                          cwd=RAG, env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert out.returncode == 0, out.stderr[-2000:]
     results = {r["scenario"]: r for r in json.loads(out.stdout)}

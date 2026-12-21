@@ -321,7 +321,12 @@ def test_byok_fails_closed_when_public_setting_is_unset(monkeypatch):
 
 
 def test_proxy_event_log_is_opt_in_and_explicit_path_works(monkeypatch, tmp_path):
-    from shadow_mcp import _EVENT_LOG, _append_event_log, enable_event_log, read_event_log
+    from shadow_mcp import (
+        _EVENT_LOG,
+        _append_event_log,
+        enable_event_log,
+        read_event_log,
+    )
 
     monkeypatch.delenv("SHADOWMCP_EVENT_LOG", raising=False)
     _EVENT_LOG.clear()

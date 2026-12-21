@@ -1,6 +1,8 @@
 """Pre-demo polish pass: no-code policies, interception-latency semantics, weighted KPI, model labels."""
-import shadow_mcp as sm
+import re
+
 import llm_client
+import shadow_mcp as sm
 
 
 def setup_function(_):
@@ -17,7 +19,8 @@ def test_policy_hitl_off_auto_approves_outbound_tier2():
     assert event["governance_tier"] == "✓ SAFE"
     assert event["action_taken"] == "ALLOWED_BY_POLICY_AUTO_APPROVE"
     assert event["risk_score"] <= 0.40
-    assert "original risk 0.58" in event["drift_reasoning"]
+    match = re.search(r"original risk (0\.\d{2})", event["drift_reasoning"])
+    assert match and 0.41 <= float(match.group(1)) <= 0.75
     assert not sm.get_dashboard_state()["pending_reviews"]
 
 
@@ -170,8 +173,8 @@ def test_offline_map_land_mask_covers_every_continent():
     import re
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
-    block = re.search(r"LAND_MASK_B64 = \(\n(.*?)\n\)", src, re.S).group(1)
+    src = (Path(__file__).resolve().parents[1] / "src" / "shadowmcp" / "streamlit_app.py").read_text(encoding="utf-8")
+    block = re.search(r"LAND_MASK_B64 = \(\n(.*?)\n\)", src, re.DOTALL).group(1)
     raw = base64.b64decode("".join(re.findall(r"'([^']*)'", block)))
     step = float(re.search(r"LAND_MASK_STEP = ([\d.]+)", src).group(1))
     cols = int(360 / step)

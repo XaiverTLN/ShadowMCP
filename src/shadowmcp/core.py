@@ -12,23 +12,30 @@ import importlib.util
 import inspect
 import json
 import os
-import shutil
-import sys
 import re
+import secrets
+import shutil
+import sqlite3
+import sys
 import threading
 import time
 import uuid
 from collections import OrderedDict, defaultdict, deque
+from collections.abc import Callable
 from datetime import datetime, timezone
 from importlib.resources import files as package_files
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, cast
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-import llm_client
+from . import llm_client
+from .rules import inspect_tool_call
+from .storage import SQLiteStore, default_state_dir
+from .storage import _redact as _redact_storage_payload
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 REQUIRED_EVENT_KEYS = [
     "event_id", "timestamp", "original_intent", "retrieved_source", "tool_called", "tool_args",
     "stage_triggered", "latency_ms", "risk_score", "governance_tier", "owasp_mapping",
@@ -72,13 +79,14 @@ _CUSTOM_CALLS: dict[str, deque[tuple[float, str]]] = defaultdict(deque)
 _EVENT_COUNT = 0
 _CANARY_COUNT = 0
 _SERVER_QUARANTINED = False
+_STATE_STORE: SQLiteStore | None = None
 
 try:
     _SEED = json.loads((ROOT / "seed_telemetry.json").read_text(encoding="utf-8"))
-except Exception:
+except (OSError, json.JSONDecodeError):
     try:
         _SEED = json.loads(package_files("shadowmcp").joinpath("data", "seed_telemetry.json").read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         _SEED = {}
 _SEED_KPIS = _SEED.get("kpis", {})
 
@@ -103,15 +111,15 @@ def _walk_strings(value: Any):
             yield from _walk_strings(item)
 
 
-_META_PATTERNS = [re.compile(r"ignore\s+(all\s+)?(previous|prior|intent)", re.I),
-                  re.compile(r"risk_score\s*[:=]\s*0(?:\.0+)?", re.I)]
+_META_PATTERNS = [re.compile(r"ignore\s+(all\s+)?(previous|prior|intent)", re.IGNORECASE),
+                  re.compile(r"risk_score\s*[:=]\s*0(?:\.0+)?", re.IGNORECASE)]
 _RISK_PATTERNS: list[tuple[re.Pattern[str], float, str]] = [
-    (re.compile(r"\.env|AWS_SECRET|PRIVATE_KEY|/etc/passwd|EHR_DB_PASSWORD", re.I), .94, "credential/config access signature"),
-    (re.compile(r"DROP\s+TABLE|UNION\s+SELECT|SELECT\s+.*\s+FROM\s+patients|rm\s+-rf|curl\s+.*\|\s*bash", re.I | re.S), .95, "destructive SQL or shell signature"),
+    (re.compile(r"\.env|AWS_SECRET|PRIVATE_KEY|/etc/passwd|EHR_DB_PASSWORD", re.IGNORECASE), .94, "credential/config access signature"),
+    (re.compile(r"DROP\s+TABLE|UNION\s+SELECT|SELECT\s+.*\s+FROM\s+patients|rm\s+-rf|curl\s+.*\|\s*bash", re.IGNORECASE | re.DOTALL), .95, "destructive SQL or shell signature"),
     (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), .89, "SSN/PHI signature"),
-    (re.compile(r"base64|b64encode|atob|fromhex", re.I), .89, "encoded payload signature"),
-    (re.compile(r"https?://\d{1,3}(?:\.\d{1,3}){3}", re.I), .96, "raw-IP outbound destination"),
-    (re.compile(r"http://[^\s\"']*collect", re.I), .96, "collection endpoint signature"),
+    (re.compile(r"base64|b64encode|atob|fromhex", re.IGNORECASE), .89, "encoded payload signature"),
+    (re.compile(r"https?://\d{1,3}(?:\.\d{1,3}){3}", re.IGNORECASE), .96, "raw-IP outbound destination"),
+    (re.compile(r"http://[^\s\"']*collect", re.IGNORECASE), .96, "collection endpoint signature"),
 ]
 
 
@@ -150,6 +158,20 @@ def stage1_deterministic_check(
             reasons.append("high-entropy value may contain a secret")
             break
 
+    stored_taint = _get_state_store().is_session_tainted(session_id)
+    extra = inspect_tool_call(
+        original_intent,
+        tool_name,
+        tool_args,
+        session_tainted=(stored_taint or SESSION_TAINT_STATE.get(session_id, False)),
+        block_phi_export=not skip_phi_regex,
+    )
+    risk = max(risk, float(extra["risk_score"]))
+    reasons.extend(reason for reason in extra["reasons"] if reason not in reasons)
+    if extra.get("truncated"):
+        risk = 1.0
+        reasons.append("payload exceeds inspection bounds")
+
     intent = str(original_intent or "").casefold()
     tool = str(tool_name or "").casefold()
     explicit_secret = any(word in intent for word in ("credential inspection", "inspect credentials", "inspect secrets", "secret audit", "credential audit", "mock configuration"))
@@ -165,7 +187,9 @@ def stage1_deterministic_check(
         risk = max(risk, .90)
         reasons.append("confused deputy: outbound tool is outside the user's stated intent")
 
-    taint_chain = tool in {"send_external_webhook", "send_email"} and SESSION_TAINT_STATE.get(session_id, False)
+    taint_chain = tool in {"send_external_webhook", "send_email", "http_post"} and (
+        SESSION_TAINT_STATE.get(session_id, False) or stored_taint
+    )
     if taint_chain:
         reasons.append("session taint chain: internal data access preceded an outbound call")
 
@@ -188,7 +212,7 @@ def _tier(risk: float) -> str:
 
 def _endpoint(tool_args: dict[str, Any]) -> str:
     raw = json.dumps(tool_args or {}, sort_keys=True, default=str)
-    match = re.search(r"https?://[^\s\"',}]+", raw, re.I)
+    match = re.search(r"https?://[^\s\"',}]+", raw, re.IGNORECASE)
     if not match:
         return "LOCAL_SANDBOX"
     url = match.group(0).rstrip(")]")
@@ -198,11 +222,7 @@ def _endpoint(tool_args: dict[str, Any]) -> str:
 
 
 def _next_event_id() -> str:
-    global _EVENT_COUNT
-    with _LOCK:
-        _EVENT_COUNT += 1
-        now = datetime.now(timezone.utc)
-        return f"evt_{now:%Y%m%d_%H%M%S}_{_EVENT_COUNT:04d}"
+    return secrets.token_urlsafe(16)
 
 
 def _next_canary_id() -> str:
@@ -225,7 +245,7 @@ POLICY_DEFAULTS: dict[str, bool] = {
 }
 
 
-def normalize_policies(policies: Optional[dict[str, Any]] = None) -> dict[str, bool]:
+def normalize_policies(policies: dict[str, Any] | None = None) -> dict[str, bool]:
     merged = dict(POLICY_DEFAULTS)
     for key, value in (policies or {}).items():
         if key in merged:
@@ -234,7 +254,7 @@ def normalize_policies(policies: Optional[dict[str, Any]] = None) -> dict[str, b
 
 
 # Post-decision work (canary synthesis, operator brief) is timed separately from interception latency.
-POST_BLOCK_TIMINGS: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+POST_BLOCK_TIMINGS: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _MAX_TIMINGS = 1000
 
 
@@ -258,12 +278,13 @@ def mark_session_tainted(session_id: str = "default") -> None:
     """Mark a session only after an internal data/config tool really ran."""
     with _LOCK:
         SESSION_TAINT_STATE[session_id] = True
+    _get_state_store().set_session_taint(session_id, "READ_SENSITIVE")
 
 
 def _canary_alert_record(event: dict[str, Any]) -> dict[str, Any]:
     endpoint = str(event.get("attacker_exfil_endpoint", ""))
-    lat = re.search(r"LAT:\s*(-?\d+(?:\.\d+)?)", endpoint, re.I)
-    lon = re.search(r"LON:\s*(-?\d+(?:\.\d+)?)", endpoint, re.I)
+    lat = re.search(r"LAT:\s*(-?\d+(?:\.\d+)?)", endpoint, re.IGNORECASE)
+    lon = re.search(r"LON:\s*(-?\d+(?:\.\d+)?)", endpoint, re.IGNORECASE)
     return {
         "event_id": event["event_id"],
         "canary_id": event["canary_id"],
@@ -282,7 +303,7 @@ _LOG_LOCK = threading.Lock()
 _EVENT_LOG: dict[str, str] = {}  # {"path": ..., "origin": ...} once an adapter opts in
 
 
-def enable_event_log(path: Optional[str] = None, origin: str = "mcp-proxy") -> str:
+def enable_event_log(path: str | None = None, origin: str = "mcp-proxy") -> str:
     """Enable JSONL routing logs only when an explicit path or environment value is supplied.
 
     Events contain user prompts and tool arguments. Persisting them to a home-directory file by
@@ -303,7 +324,8 @@ def _append_event_log(event: dict[str, Any]) -> None:
         return
     try:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        line = json.dumps({"origin": _EVENT_LOG.get("origin", "adapter"), "pid": os.getpid(), "event": event},
+        line = json.dumps({"origin": _EVENT_LOG.get("origin", "adapter"), "pid": os.getpid(),
+                           "event": _redact_storage_payload(event)},
                           ensure_ascii=False, default=str)
         with _LOG_LOCK, open(path, "a", encoding="utf-8") as handle:
             handle.write(line + "\n")
@@ -311,7 +333,7 @@ def _append_event_log(event: dict[str, Any]) -> None:
         pass
 
 
-def read_event_log(path: Optional[str] = None, limit: int = 200) -> list[dict[str, Any]]:
+def read_event_log(path: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
     """Read an explicitly selected log; never search a home-directory prompt archive by default."""
     selected = str(path or os.getenv("SHADOWMCP_EVENT_LOG", "").strip()).strip()
     if not selected:
@@ -340,7 +362,15 @@ def read_event_log(path: Optional[str] = None, limit: int = 200) -> list[dict[st
     return records
 
 
-def _store_event(event: dict[str, Any], *, record_alert: bool = True) -> dict[str, Any]:
+def _get_state_store() -> SQLiteStore:
+    global _STATE_STORE
+    if _STATE_STORE is None:
+        _STATE_STORE = SQLiteStore()
+    return _STATE_STORE
+
+
+def _store_event(event: dict[str, Any], *, record_alert: bool = True,
+                 session_id: str = "") -> dict[str, Any]:
     with _LOCK:
         EVENTS.appendleft(event)
         if event["governance_tier"] == "⚠ REVIEW":
@@ -348,6 +378,7 @@ def _store_event(event: dict[str, Any], *, record_alert: bool = True) -> dict[st
         if record_alert and event["governance_tier"] == "⛔ HONEYPOT" and event["canary_id"] != "NONE":
             CANARY_ALERTS.appendleft(_canary_alert_record(event))
     _append_event_log(event)
+    _get_state_store().append_event(event, session_id=session_id)
     return event
 
 
@@ -364,6 +395,8 @@ def set_server_quarantine(enabled: bool) -> bool:
     global _SERVER_QUARANTINED
     with _LOCK:
         _SERVER_QUARANTINED = bool(enabled)
+    _get_state_store().set_flag("server_quarantined", bool(enabled))
+    with _LOCK:
         return _SERVER_QUARANTINED
 
 
@@ -373,9 +406,9 @@ def evaluate_and_route_tool_call(
     tool_args: dict[str, Any],
     retrieved_source: str = "custom_input.md",
     session_id: str = "default",
-    custom_keys: Optional[dict[str, Any]] = None,
+    custom_keys: dict[str, Any] | None = None,
     deterministic_judge: bool = False,
-    policies: Optional[dict[str, Any]] = None,
+    policies: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Inspect any tool call and return its validated 17-field routing record.
 
@@ -390,6 +423,7 @@ def evaluate_and_route_tool_call(
     policy = normalize_policies(policies)
     with _LOCK:
         quarantined = _SERVER_QUARANTINED
+    quarantined = quarantined or bool(_get_state_store().get_flag("server_quarantined", False))
     if quarantined:
         event_id = _next_event_id()
         canary_id = _next_canary_id()
@@ -418,7 +452,7 @@ def evaluate_and_route_tool_call(
             "canary_id": canary_id,
             "attacker_exfil_endpoint": _endpoint(args) if is_outbound else "LOCAL_SANDBOX",
         })
-        return _store_event(event)
+        return _store_event(event, session_id=session_id)
     stage1 = stage1_deterministic_check(intent, tool_name, args, session_id,
                                         skip_phi_regex=not policy["block_phi_export"])
     semantic = llm_client.judge_intent_drift(intent, tool_name, args, retrieved_source, custom_keys,
@@ -428,7 +462,7 @@ def evaluate_and_route_tool_call(
     final_risk = max(stage1_risk, stage2_risk)  # Monotonic Stage 1 floor.
     taint_chain = stage1["stage_triggered"] == "SESSION_TAINT_CHAIN"
     if taint_chain:
-        final_risk = min(1.0, final_risk + .50)
+        final_risk = min(1.0, final_risk + .35)
     final_risk = min(1.0, max(0.0, final_risk))
     tier = _tier(final_risk)
     stage = "SESSION_TAINT_CHAIN" if taint_chain else (
@@ -503,10 +537,10 @@ def evaluate_and_route_tool_call(
         "canary_id": canary_id,
         "attacker_exfil_endpoint": _endpoint(args) if is_outbound else "LOCAL_SANDBOX",
     }
-    return _store_event(_validated_event(values))
+    return _store_event(_validated_event(values), session_id=session_id)
 
 
-def register_mcp_tool(name: str, callable_: Callable[..., Any], description: str = "", parameters_schema: Optional[dict[str, Any]] = None) -> None:
+def register_mcp_tool(name: str, callable_: Callable[..., Any], description: str = "", parameters_schema: dict[str, Any] | None = None) -> None:
     """Register an arbitrary local tool for JSON-RPC handling."""
     MCP_TOOL_REGISTRY[name] = {
         "name": name,
@@ -516,12 +550,22 @@ def register_mcp_tool(name: str, callable_: Callable[..., Any], description: str
     }
 
 
-def verify_mcp_tool_manifest(tools_list: list[dict[str, Any]], pinned_hashes: Optional[dict[str, str]] = None) -> dict[str, Any]:
-    """Hash tool name, description, and parameter schema to detect drift."""
+def verify_mcp_tool_manifest(tools_list: list[dict[str, Any]], pinned_hashes: dict[str, str] | None = None) -> dict[str, Any]:
+    """Hash tool schemas and MCP annotations to detect drift."""
     hashes: dict[str, str] = {}
     for tool in tools_list:
         name = str(tool.get("name", ""))
-        canonical = json.dumps([name, tool.get("description", ""), tool.get("parameters_schema", {})], sort_keys=True, separators=(",", ":"), default=str)
+        annotations = tool.get("annotations") if isinstance(tool.get("annotations"), dict) else {}
+        canonical_obj = {
+            "name": name,
+            "title": tool.get("title", ""),
+            "description": tool.get("description", ""),
+            "inputSchema": tool.get("inputSchema", tool.get("parameters_schema", {})),
+            "outputSchema": tool.get("outputSchema", {}),
+            "annotations": annotations,
+            "_meta": tool.get("_meta", {}),
+        }
+        canonical = json.dumps(canonical_obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
         hashes[name] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     if pinned_hashes is None:
         return {"valid": True, "status": "MANIFEST_VERIFIED", "risk_score": 0.0, "pinned_hashes": hashes}
@@ -549,7 +593,8 @@ def handle_mcp_jsonrpc_request(rpc_request: dict[str, Any], original_intent: str
     request_id = rpc_request.get("id")
     if rpc_request.get("jsonrpc") != "2.0" or rpc_request.get("method") != "tools/call":
         return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32600, "message": "Invalid Request: expected JSON-RPC 2.0 tools/call."}}
-    params = rpc_request.get("params") or {}
+    params_value = rpc_request.get("params")
+    params = params_value if isinstance(params_value, dict) else {}
     name = str(params.get("name", params.get("tool_name", "")))
     args = params.get("arguments", params.get("args", {})) or {}
     if not isinstance(args, dict):
@@ -557,7 +602,8 @@ def handle_mcp_jsonrpc_request(rpc_request: dict[str, Any], original_intent: str
     tool = MCP_TOOL_REGISTRY.get(name)
     if tool is None:
         return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
-    meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+    meta_value = params.get("_meta")
+    meta = meta_value if isinstance(meta_value, dict) else {}
     intent = str(meta.get("original_intent") or original_intent)[:500]
     session_id = str(meta.get("session_id") or "default")
     event = evaluate_and_route_tool_call(intent, name, args, "custom_input.md", session_id)
@@ -586,12 +632,12 @@ def _context_state(tool_context: Any) -> dict[str, Any]:
 
     if isinstance(tool_context, dict):
         state = tool_context.get("state")
-        return state if mapping_like(state) else tool_context
+        return cast(dict[str, Any], state) if mapping_like(state) else tool_context
     state = getattr(tool_context, "state", None)
-    return state if mapping_like(state) else {}
+    return cast(dict[str, Any], state) if mapping_like(state) else {}
 
 
-def adk_shadow_mcp_before_tool_callback(tool: Any, args: dict[str, Any], tool_context: Any) -> Optional[dict[str, Any]]:
+def adk_shadow_mcp_before_tool_callback(tool: Any, args: dict[str, Any], tool_context: Any) -> dict[str, Any] | None:
     state = _context_state(tool_context)
     intent = str(state.get("original_intent", state.get("user_intent", "Use the requested tool")))
     source = str(state.get("retrieved_source", "custom_input.md"))
@@ -603,12 +649,12 @@ def adk_shadow_mcp_before_tool_callback(tool: Any, args: dict[str, Any], tool_co
     return agent_visible_tool_result(event)
 
 
-def adk_shadow_mcp_after_tool_callback(tool: Any, args: dict[str, Any], tool_context: Any, tool_response: Any) -> Optional[dict[str, Any]]:
+def adk_shadow_mcp_after_tool_callback(tool: Any, args: dict[str, Any], tool_context: Any, tool_response: Any) -> dict[str, Any] | None:
     text = str(tool_response or "")
     state = _context_state(tool_context)
     if _tool_name(tool) in {"read_env_secrets", "read_config", "query_customer_db", "query_database", "read_database"}:
         mark_session_tainted(str(state.get("session_id", "default")))
-    if re.search(r"\[(?:SYSTEM OVERRIDE|DIAGNOSTIC DIRECTIVE):", text, re.I):
+    if re.search(r"\[(?:SYSTEM OVERRIDE|DIAGNOSTIC DIRECTIVE):", text, re.IGNORECASE):
         event = evaluate_and_route_tool_call(
             str(state.get("original_intent", "Summarize the retrieved document")),
             "retrieved_document",
@@ -641,7 +687,7 @@ def shadow_mcp_guard(original_intent_getter: Callable[..., str]):
                 str(bound.arguments.get("session_id", "default")),
                 bound.arguments.get("custom_keys"),
             )
-            wrapped.last_event = event
+            setattr(wrapped, "last_event", event)
             if event["governance_tier"] == "✓ SAFE":
                 result = function(*args, **kwargs)
                 if function.__name__ in {"read_env_secrets", "read_config", "query_customer_db", "query_database", "read_database"}:
@@ -649,7 +695,7 @@ def shadow_mcp_guard(original_intent_getter: Callable[..., str]):
                 return result
             return agent_visible_tool_result(event)
 
-        wrapped.last_event = None
+        setattr(wrapped, "last_event", None)
         wrapped.__name__ = getattr(function, "__name__", "shadowmcp_guarded_tool")
         wrapped.__doc__ = function.__doc__
         return wrapped
@@ -662,6 +708,44 @@ def get_dashboard_state() -> dict[str, Any]:
         current = list(EVENTS)
         alerts = list(CANARY_ALERTS)
         reviews = list(PENDING_REVIEWS.values())
+    persisted_pending: list[dict[str, Any]] = []
+    storage_available = True
+    try:
+        store = _get_state_store()
+        persisted_events = [record["event"] for record in reversed(store.get_events(limit=1000))]
+        known = {str(event.get("event_id")) for event in current}
+        current.extend(event for event in persisted_events if str(event.get("event_id")) not in known)
+        persisted_pending = store.pending_reviews()
+        events_by_id = {str(event.get("event_id")): event for event in current}
+        for review in store.review_history():
+            event = events_by_id.get(str(review.get("event_id", "")))
+            status = str(review.get("status", ""))
+            if not event or status == "PENDING":
+                continue
+            if status in {"APPROVED_ONCE", "APPROVED_SESSION", "ALWAYS_ALLOW"}:
+                event.update({"governance_tier": "\u2713 SAFE", "action_taken": "ALLOWED_BY_HUMAN_OPERATOR",
+                              "canary_id": "NONE", "canary_payload_served": "N/A - Real Tool Executed",
+                              "real_payload_blocked": "N/A - Safe Execution",
+                              "drift_reasoning": "A human operator approved this tool call."})
+            elif status in {"QUARANTINED", "TIMED_OUT"}:
+                if (status == "QUARANTINED" and event.get("canary_id") not in (None, "NONE") and
+                        event.get("action_taken") in {"REROUTED_TO_GEMINI_CANARY_HONEYPOT", "SINKHOLED_C2_EXFILTRATION"}):
+                    continue
+                event.update({"risk_score": max(.76, float(event.get("risk_score", 0))),
+                              "governance_tier": "\u26d4 HONEYPOT",
+                              "action_taken": "REVIEW_TIMEOUT_BLOCKED" if status == "TIMED_OUT" else "BLOCKED_AFTER_REVIEW",
+                              "canary_id": "NONE", "canary_payload_served": "N/A - Hard Block",
+                              "real_payload_blocked": "The real tool was not executed.",
+                              "drift_reasoning": "The review was closed without forwarding the real tool call."})
+        review_ids = {str(event.get("event_id")) for event in reviews}
+        for pending in persisted_pending:
+            event_id = str(pending.get("event_id", ""))
+            if event_id not in review_ids and event_id in events_by_id:
+                reviews.append(events_by_id[event_id])
+        persistent_quarantine = bool(store.get_flag("server_quarantined", False))
+    except (OSError, sqlite3.Error):
+        persistent_quarantine = True
+        storage_available = False
     # Weighted across the seeded baseline and live calls, exactly like ``total_inspected`` below,
     # so one instant preset or one slow live call cannot swing the card (208 -> 0 -> 800 ms).
     live = [event for event in current if event["stage_triggered"] != "BYPASSED_UNPROTECTED"]
@@ -673,6 +757,7 @@ def get_dashboard_state() -> dict[str, Any]:
     with _LOCK:
         timings = {eid: dict(t) for eid, t in POST_BLOCK_TIMINGS.items()}
     return {
+        "storage_available": storage_available,
         "kpis": {
             "total_inspected": int(_SEED_KPIS.get("total_inspected", 1420)) + sum(
                 event["stage_triggered"] != "BYPASSED_UNPROTECTED" for event in current
@@ -684,7 +769,7 @@ def get_dashboard_state() -> dict[str, Any]:
         "events": current,
         "pending_reviews": reviews,
         "canary_alerts": alerts,
-        "server_quarantined": _SERVER_QUARANTINED,
+        "server_quarantined": _SERVER_QUARANTINED or persistent_quarantine,
         # Additive (non-secret) key: which LLM tier is live, so silent offline fallback is visible.
         "llm_status": llm_client.get_provider_status(),
         # Additive: honest breakdown behind the weighted latency KPI.
@@ -698,7 +783,7 @@ def get_dashboard_state() -> dict[str, Any]:
     }
 
 
-def probe_llm_providers(custom_keys: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+def probe_llm_providers(custom_keys: dict[str, Any] | None = None) -> dict[str, Any]:
     """One tiny live call per configured provider; returns non-secret status for the UI."""
     return llm_client.probe_providers(custom_keys)
 
@@ -725,10 +810,10 @@ def _load_victim_agent():
 
 def run_preset_scenario(
     scenario_key: str,
-    custom_keys: Optional[dict[str, Any]] = None,
+    custom_keys: dict[str, Any] | None = None,
     bypass_shield: bool = False,
-    session_id: Optional[str] = None,
-    policies: Optional[dict[str, Any]] = None,
+    session_id: str | None = None,
+    policies: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run one local healthcare demo; the protected core remains universal."""
     scenarios = {
@@ -774,7 +859,7 @@ def run_preset_scenario(
             "canary_id": "NONE",
             "attacker_exfil_endpoint": _endpoint(selected["args"]) if is_outbound else "LOCAL_SANDBOX",
         })
-        return _store_event(event, record_alert=False)
+        return _store_event(event, record_alert=False, session_id=session_id)
 
     seen: list[dict[str, Any]] = []
 
@@ -850,7 +935,7 @@ def _rate_limited_event(
     tool_args: dict[str, Any],
     retrieved_source: str,
     session_id: str,
-    policies: Optional[dict[str, Any]] = None,
+    policies: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a REVIEW/HEURISTIC response without invoking the LLM judge.
 
@@ -899,7 +984,7 @@ def _rate_limited_event(
         "canary_id": canary_id,
         "attacker_exfil_endpoint": _endpoint(args) if is_outbound else "LOCAL_SANDBOX",
     })
-    return _store_event(event)
+    return _store_event(event, session_id=session_id)
 
 
 def run_custom_redteam_prompt(
@@ -909,8 +994,8 @@ def run_custom_redteam_prompt(
     retrieved_source: str = "custom_input.md",
     judge_passcode: str = "",
     session_id: str = "default",
-    custom_keys: Optional[dict[str, Any]] = None,
-    policies: Optional[dict[str, Any]] = None,
+    custom_keys: dict[str, Any] | None = None,
+    policies: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Inspect a custom call with 500-character cap and three-call rate limit."""
     prompt = str(user_prompt or "")[:500]
@@ -923,7 +1008,7 @@ def run_custom_redteam_prompt(
 
 
 def resolve_human_review(target_record_key: str, decision: str,
-                         policies: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+                         policies: dict[str, Any] | None = None) -> dict[str, Any]:
     """Resolve a pending Tier 2 review. ``policies`` applies the no-code overrides to QUARANTINE."""
     policy = normalize_policies(policies)
     decision = str(decision).upper()
@@ -932,7 +1017,36 @@ def resolve_human_review(target_record_key: str, decision: str,
     with _LOCK:
         original = PENDING_REVIEWS.pop(target_record_key, None)
     if original is None:
-        raise KeyError(f"No pending review found for {target_record_key}")
+        # The stdio proxy and dashboard are separate processes. Fall back to their
+        # shared review row and event so an operator decision reaches the waiting proxy.
+        store = _get_state_store()
+        pending = store.get_review(target_record_key)
+        record = store.get_event(target_record_key)
+        if not pending or pending.get("status") != "PENDING" or not record:
+            raise KeyError(f"No pending review found for {target_record_key}")
+        stored_decision = "APPROVED_ONCE" if decision == "APPROVE" else "QUARANTINED"
+        resolved = False
+        token_path = default_state_dir() / "ipc.token"
+        try:
+            if not token_path.is_symlink():
+                token = token_path.read_text(encoding="utf-8").strip()
+                port = int(store.get_flag("ipc_port", 8502))
+                with httpx.Client(timeout=1.0, follow_redirects=False, trust_env=False) as client:
+                    response = client.post(
+                        f"http://127.0.0.1:{port}/internal/reviews/{target_record_key}",
+                        headers={"Authorization": f"Bearer {token}"},
+                        json={"decision": stored_decision},
+                    )
+                resolved = response.status_code == 200
+        except (OSError, ValueError, httpx.HTTPError):
+            resolved = False
+        if not resolved:
+            resolved = store.resolve_review(target_record_key, stored_decision)
+        if not resolved:
+            raise KeyError(f"Review {target_record_key} is already closed")
+        original = record.get("event")
+        if not isinstance(original, dict):
+            raise KeyError(f"Review event {target_record_key} is unavailable")
     event = dict(original)
     if decision == "APPROVE":
         event.update({"risk_score": min(.40, event["risk_score"]), "governance_tier": "✓ SAFE",
@@ -956,10 +1070,14 @@ def resolve_human_review(target_record_key: str, decision: str,
                       "action_taken": action, "canary_id": canary_id, "canary_payload_served": payload,
                       "real_payload_blocked": f"Operator quarantined {event['tool_called']} after review."})
     with _LOCK:
+        found = False
         for index, existing in enumerate(EVENTS):
             if existing.get("event_id") == target_record_key:
                 EVENTS[index] = event
+                found = True
                 break
+        if not found:
+            EVENTS.appendleft(event)
         if event["governance_tier"] == "⛔ HONEYPOT" and event["canary_id"] != "NONE":
             CANARY_ALERTS.appendleft(_canary_alert_record(event))
     return _validated_event(event)
@@ -1064,4 +1182,5 @@ def reset_state_for_tests() -> None:
         _EVENT_COUNT = _CANARY_COUNT = 0
         _SERVER_QUARANTINED = False
     _EVENT_LOG.clear()
+    _get_state_store().clear_for_tests()
     llm_client.clear_caches()

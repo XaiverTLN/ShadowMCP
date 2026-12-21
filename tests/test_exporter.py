@@ -1,8 +1,9 @@
 import json
+import os
 import queue
 import subprocess
-import threading
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,7 @@ def test_generated_config_runs_proxy_from_another_working_directory(tmp_path):
         [config["command"], *config["args"]],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", cwd=tmp_path, bufsize=1,
+        env={**os.environ, "SHADOWMCP_STATE_DIR": str(tmp_path / ".shadowmcp")},
     )
     assert proc.stdin is not None and proc.stdout is not None
     responses = queue.Queue()
@@ -74,7 +76,7 @@ def test_generated_config_runs_proxy_from_another_working_directory(tmp_path):
         proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + chr(10))
         proc.stdin.flush()
         reader.start()
-        line = responses.get(timeout=5)
+        line = responses.get(timeout=15)  # Windows may spend several seconds importing the installed proxy
         assert "protocolVersion" in line and "2025-06-18" in line
     finally:
         if proc.stdin and not proc.stdin.closed:

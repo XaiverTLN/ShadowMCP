@@ -1,0 +1,31 @@
+name: Security and package build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    - cron: "17 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install package and audit tools
+        run: |
+          python -m pip install --upgrade pip build
+          python -m pip install ".[ui,dev]"
+      - name: Audit installed dependencies
+        run: pip-audit --progress-spinner off
+      - name: Build wheel and source archive
+        run: python -m build

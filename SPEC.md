@@ -81,3 +81,33 @@ The code defaults (used when a variable is unset) are the same working models: `
 ### UI assets
 
 `static/world_110m.json` (Plotly's Natural Earth basemap, served at `app/static/` with `server.enableStaticServing = true`) makes the interactive map work offline. If it is missing and `cdn.plot.ly` is unreachable, `app.py` renders an offline dot-matrix radar map instead. That map is an SVG embedded as an `<img>` data URI, because `st.html` strips inline `<svg>`. Its land mask is rasterized from the TopoJSON `countries` object, because that file's `land` object omits Afro-Eurasia. The UI labels canary and brief provenance from `post_block_timings` and never names a model that did not produce the text.
+
+## v1.0 package and proxy additions
+
+The original application now ships from `src/shadowmcp/`; the top-level `shadow_mcp.py` and
+`llm_client.py` compatibility imports remain. `InterceptedEvent` and the six public facade calls
+above remain the stable boundary.
+
+The stdio proxy uses a modular Stage 0 to Stage 2 path. Stage 0 bounds recursive payload walking,
+applies NFKC and invisible-character removal, and inspects URL-decoded, normalized path, Base64,
+hex, and IP views. Stage 1 applies deterministic credential, PII, destructive-operation, injection,
+egress, custom-policy and taint checks. Oversized payloads fail closed. Stage 2 uses provider keys
+from environment or the OS keyring, redacts intent and argument fields, and can only raise the
+Stage 1 score. Supported providers are OpenAI-compatible endpoints, Ollama, and Anthropic's
+Messages API.
+
+`tools/list` is gathered across pagination before poisoning and combined-description scans. Tool
+pins are keyed by server and tool and hash the title, description, input/output schemas, annotations
+and `_meta`. First-seen or changed definitions can be held for operator approval. Review requests
+are shared through the local SQLite database; the proxy waits up to the policy timeout and fails
+closed if the decision is missing.
+
+The default local store is `~/.shadowmcp/state.db` (Windows: `%USERPROFILE%\\.shadowmcp\\state.db`).
+It contains six tables: events, pending reviews, verdict cache, pinned tools, runtime flags and
+audit checkpoints. Event payloads are redacted before persistence and linked by a SHA-256 chain.
+Run `shadowmcp audit verify` to check retained entries. The 17-field event contract does not change.
+
+The CLI also exposes policy initialization/validation, pin list/approval, persistent quarantine,
+an isolated storage/policy self-check and a synthetic Stage 0/Stage 1 latency benchmark. The
+scheduled CI workflow audits installed dependencies and builds wheel/sdist packages; it does not
+run the existing test suite in this implementation pass.

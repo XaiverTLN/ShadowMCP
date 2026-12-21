@@ -3,6 +3,10 @@
 !.env.example
 .streamlit/secrets.toml
 *.db
+*.db-wal
+*.db-shm
+.shadowmcp/
+ipc.token
 __pycache__/
 .pytest_cache/
 *.egg-info/

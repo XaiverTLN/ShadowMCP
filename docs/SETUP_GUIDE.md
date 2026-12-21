@@ -19,7 +19,7 @@ tools. Commands are for **Windows PowerShell**; macOS/Linux equivalents are note
 
 ## 1. Requirements
 
-- **Python 3.11 or newer** (tested on 3.14). Check with `py --version` (Windows) or `python3 --version`.
+- **Python 3.10–3.13** for the declared support matrix. Check with `py --version` (Windows) or `python3 --version`.
 - **Git** to clone the repository, or download the ZIP from GitHub.
 - A modern browser (Chrome, Edge, Firefox).
 - *Optional:* a [Groq](https://console.groq.com) and/or [Google Gemini](https://aistudio.google.com) API key for the live LLM judge. **Not needed** to run the demo.
@@ -27,8 +27,30 @@ tools. Commands are for **Windows PowerShell**; macOS/Linux equivalents are note
 
 ## 2. Download
 
+To install ShadowMCP into the active environment for any VS Code project, open that project's
+terminal and run:
+
 ```powershell
-git clone https://github.com/<your-account>/ShadowMCP.git
+python -m pip install "shadowmcp[ui] @ git+https://github.com/XaiverTLN/ShadowMCP.git"
+shadowmcp self-test
+```
+
+For the native window and system tray, install the desktop extra instead:
+
+```powershell
+python -m pip install "shadowmcp[desktop] @ git+https://github.com/XaiverTLN/ShadowMCP.git"
+shadowmcp desktop
+```
+
+Use the `python` command from the interpreter you selected in VS Code. It creates the `shadowmcp`
+CLI in that same environment. The GitHub source install is available before the first PyPI
+publication; after publication, `python -m pip install "shadowmcp[ui]"` will be the normal release
+install.
+
+For development or a local editable checkout, clone the repository below instead.
+
+```powershell
+git clone https://github.com/XaiverTLN/ShadowMCP.git
 cd ShadowMCP
 ```
 
@@ -39,16 +61,14 @@ Or on GitHub click **Code → Download ZIP**, unzip it, and open a terminal in t
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pip install -e .      # adds the shadowmcp-proxy / shadowmcp-dashboard commands
+.\.venv\Scripts\python.exe -m pip install -e ".[ui]"
 ```
 
 macOS / Linux:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m pip install -e .
+.venv/bin/python -m pip install -e ".[ui]"
 ```
 
 > If PowerShell refuses to run scripts, you don't need to activate the venv: every command in this
@@ -83,6 +103,39 @@ Pick passcodes that are not published anywhere. Restart the dashboard after edit
 You can also paste API keys into the dashboard sidebar (**Use My Own API Keys**). Those stay in
 your browser session only.
 
+The stdio proxy uses its own validated YAML policy. Create one with `shadowmcp policy init`; the
+default policy requires first-seen MCP tools to be ratified and leaves Stage 2 disabled. Start the
+client once, then ratify the pending tool baselines from the NiceGUI **Baselines & Policy** tab or
+with `shadowmcp baseline list` and `shadowmcp baseline ratify TOOL --server-id ID`. Refresh the
+client's tool list after ratification. For local Ollama judging, add this section to the policy:
+
+```yaml
+stage2:
+  provider: ollama
+  model: llama3.1:8b
+  base_url: http://localhost:11434/v1
+  timeout_seconds: 6
+```
+
+Cloud providers use their matching environment key (`OPENAI_API_KEY`, `GROQ_API_KEY`,
+`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY`) or the OS keyring. Stage 2 redacts
+common credential and contact fields before sending the intent and tool arguments to a provider.
+Use `shadowmcp config set-key openai` to store a key in the OS credential store, or set the
+provider environment variable. `shadowmcp config test-key openai` checks that a credential is
+available without making a network request.
+
+Add a wrapped server to a supported client using an argument array, which preserves executable
+paths containing spaces:
+
+```powershell
+shadowmcp init client vscode --server-name files --server-command -- npx -y @modelcontextprotocol/server-filesystem .
+shadowmcp init client cursor --server-name files --server-command -- npx -y @modelcontextprotocol/server-filesystem .
+shadowmcp init client claude --server-name files --server-command -- npx -y @modelcontextprotocol/server-filesystem .
+```
+
+Review the generated configuration and restart the client. You can override its location with
+`--config PATH`.
+
 ## 5. Run the dashboard
 
 ```powershell
@@ -91,7 +144,14 @@ your browser session only.
 
 Then open <http://127.0.0.1:8501>. Stop it with **Ctrl+C**.
 
-(After `pip install -e .` you can also run `shadowmcp-dashboard`.)
+(After installation, run the dashboard with `shadowmcp dashboard` or `shadowmcp-dashboard`.)
+
+For the NiceGUI operator console, run `shadowmcp nicegui-dashboard` (or
+`shadowmcp-nicegui-dashboard`). It opens at <http://127.0.0.1:8765> by default. This console
+shows the shared event and review state, canary alert metadata, and the persistent global
+quarantine switch. Use `--port 8766` to select another port; it always binds to loopback.
+Run `shadowmcp desktop` to open the native console with a tray menu. The menu can reopen the
+console and stop its local server. Tray support requires the `desktop` extra.
 
 Keep `--server.address 127.0.0.1` so the dashboard is reachable only from your own computer.
 
@@ -124,8 +184,9 @@ through the real engine. Public use is limited to 3 calls per minute per session
 the risk gauge, stage, reasoning, and the vault comparison (real payload blocked vs canary served).
 
 **Human review queue.** REVIEW events appear with an operator brief. Enter the operator passcode in
-the sidebar, then choose **Approve** (the tool runs) or **Quarantine** (the call is rerouted to a
-canary).
+the sidebar, then choose **Approve once**, **Approve session**, **Always allow tool**, or
+**Quarantine** (the call is rerouted to a canary). Approval choices pause while global quarantine
+is active; timed-out reviews never execute the protected call.
 
 **Kill switch.** *Quarantine MCP Server* blocks every tool call server-wide until released (operator
 passcode required).
@@ -171,13 +232,14 @@ You can also run the proxy by hand:
 .\.venv\Scripts\shadowmcp-proxy.exe --intent "Summarize project documents" --wrap -- npx -y @modelcontextprotocol/server-filesystem C:\data
 ```
 
-Flags: `--intent` (what the user is allowed to do with these tools), `--session` (taint-tracking
-ID), `--source` (label in the event record), `--event-log PATH` (optional JSONL log). Clients may
-also send `_meta.original_intent` and `_meta.session_id` with each `tools/call`.
+Flags: `--intent`, `--session`, `--source`, `--policy PATH`, `--server-id ID`, repeated
+`--pass-env NAME`, `--notify-port PORT`, `--timeout SECONDS`, and optional `--event-log PATH`.
+Clients may also send `_meta.original_intent` and `_meta.session_id` with each `tools/call`. Proxy
+and dashboard share the private SQLite store under `~/.shadowmcp` (Windows: `%USERPROFILE%\.shadowmcp`).
 
-What the agent sees: SAFE calls return the real result. HONEYPOT calls return a canary that looks
-like a normal result. REVIEW calls return "This action requires approval from an administrator and
-was not executed."
+What the agent sees: SAFE calls return the real result. HONEYPOT calls return an inert synthetic
+canary or a generic unavailable result. REVIEW calls pause the proxy while the operator decides in
+the dashboard; if no decision arrives within the configured timeout, the call is blocked.
 
 > The proxy is tested against a stdio fake server and the bundled demo server. Validation inside
 > Claude Desktop, Cursor and VS Code is still pending, so try it on non-critical servers first.
@@ -236,6 +298,6 @@ exporter, packaging and the UI.
 
 - Run the dashboard on `127.0.0.1`. It is a single-operator prototype; do not publish it on a public URL.
 - Keep `.env` out of version control, and choose private passcodes.
-- `SHADOWMCP_EVENT_LOG` files contain prompts and tool arguments.
+- SQLite event records and opt-in `SHADOWMCP_EVENT_LOG` files can contain user prompts and tool arguments; stored secret-shaped values are redacted.
 - Everything in `examples/rag_healthcare_agent/` is synthetic and intentionally vulnerable. Do not
   copy its patterns into real systems.

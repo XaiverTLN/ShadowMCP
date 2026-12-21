@@ -1,0 +1,28 @@
+version: 1
+mode: enforce
+canary_mode: stealth
+review_timeout_seconds: 45
+max_events: 50000
+max_calls_per_minute: 60
+max_pending_reviews_per_session: 5
+thresholds:
+  review: 0.41
+  honeypot: 0.76
+stage2:
+  provider: none
+  secondary_provider: ""
+  model: llama3.1:8b
+  base_url: http://localhost:11434/v1
+  timeout_seconds: 6
+  short_circuit_below: 0.15
+  cache_ttl_seconds: 300
+pinning:
+  enabled: true
+  on_drift: review
+  strict_first_seen: true
+allowlisted_tools: []
+allowlisted_domains: []
+custom_deny_patterns: []
+alerts:
+  local_ui_notify_url: http://127.0.0.1:8502/internal/notify
+  webhook_url: ""

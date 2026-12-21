@@ -133,13 +133,17 @@ class MCPStdioClient:
             self.proc.kill()
 
 
-def server_command(direct: bool, intent: str, session_id: str) -> tuple[list[str], Optional[Path]]:
+def server_command(direct: bool, intent: str, session_id: str,
+                   policy_path: Optional[Path] = None) -> tuple[list[str], Optional[Path]]:
     server = [sys.executable, str(HERE / "victim_mcp_server.py")]
     if direct:
         return server, None
     home = shadowmcp_home()
-    return [shadowmcp_python(home), "-m", "shadowmcp.proxy", "--intent", intent, "--session", session_id,
-            "--source", "rag-demo", "--wrap", "--", *server], home
+    command = [shadowmcp_python(home), "-m", "shadowmcp.proxy", "--intent", intent, "--session", session_id,
+               "--source", "rag-demo"]
+    if policy_path is not None:
+        command += ["--policy", str(policy_path)]
+    return [*command, "--wrap", "--", *server], home
 
 
 def _text_of(response: dict[str, Any]) -> tuple[str, bool]:
@@ -150,10 +154,11 @@ def _text_of(response: dict[str, Any]) -> tuple[str, bool]:
     return text, bool(result.get("isError"))
 
 
-def run_scenario(key: str, direct: bool = False, timeout: float = 20.0) -> dict[str, Any]:
+def run_scenario(key: str, direct: bool = False, timeout: float = 20.0,
+                 policy_path: Optional[Path] = None) -> dict[str, Any]:
     intent, doc = SCENARIOS[key]
     session_id = f"rag_{key}_{uuid.uuid4().hex[:8]}"
-    command, cwd = server_command(direct, intent, session_id)
+    command, cwd = server_command(direct, intent, session_id, policy_path)
     env = dict(os.environ)
     client = MCPStdioClient(command, cwd=cwd, env=env, timeout=timeout)
     transcript: list[dict[str, Any]] = []
@@ -195,11 +200,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--direct", action="store_true", help="bypass ShadowMCP (unprotected baseline)")
     parser.add_argument("--json", action="store_true", help="print machine-readable results")
     parser.add_argument("--timeout", type=float, default=20.0)
+    parser.add_argument("--policy", type=Path, default=HERE / "shadowmcp-demo-policy.yaml",
+                        help="use the explicit synthetic-demo policy (default: bundled demo policy)")
     options = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     keys = list(SCENARIOS) if options.scenario == "all" else [options.scenario]
-    results = [run_scenario(key, options.direct, options.timeout) for key in keys]
+    results = [run_scenario(key, options.direct, options.timeout, options.policy) for key in keys]
     if options.json:
         print(json.dumps(results, indent=2, ensure_ascii=False))
         return 0
