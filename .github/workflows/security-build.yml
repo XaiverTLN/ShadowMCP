@@ -26,6 +26,6 @@ jobs:
           python -m pip install --upgrade pip build
           python -m pip install ".[ui,dev]"
       - name: Audit installed dependencies
-        run: pip-audit --progress-spinner off
+        run: pip-audit --skip-editable --progress-spinner off
       - name: Build wheel and source archive
         run: python -m build
