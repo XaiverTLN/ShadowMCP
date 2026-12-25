@@ -11,6 +11,9 @@ font = "sans-serif"
 codeFont = "monospace"
 
 [server]
+address = "127.0.0.1"
+enableCORS = true
+enableXsrfProtection = true
 # Serves ./static at /app/static/ — the bundled Plotly basemap (world_110m.json) so the map works offline.
 enableStaticServing = true
 

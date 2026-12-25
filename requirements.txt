@@ -1,1 +1,2 @@
--e .[ui]
+# Default local operator install. See SECURITY.md before using optional demo or tray dependencies.
+-e .[console]

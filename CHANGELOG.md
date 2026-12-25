@@ -6,6 +6,7 @@
 - Added a packaged, synthetic `shadowmcp rehearsal` exercise and strengthened the offline self-test. Improved VS Code setup, client configuration isolation and headless logs.
 - Limited remembered approvals to an exact request context. Recheck pins, policy, taint and quarantine before forwarding. Ignore untrusted intent metadata by default.
 - Hardened local IPC, outbound connections, shell review, credential redaction, stage limits, child environments, schema handling, audit retention and SQLite locking on POSIX.
+- Switched the default requirements and development container to the console. Removed automatic port forwarding and the insecure Streamlit launch. Separated console and full security checks while retaining both on every push.
 - Updated tests, dependency checks, packaging and publication workflows. Preserved the original facade and separate demo. Checkout dotenv loading is now opt-in.
 - Rewrote the [operator guide](docs/SETUP_GUIDE.md). See [release gates](PLANS.md) and the [optional dependency advisory](SECURITY.md) before enabling extras.
 

@@ -29,6 +29,13 @@ Reviewed 25 December 2026 against all 33 pages of the supplied **ShadowMCP v1.0 
 7. **Inert deception.** Synthetic addresses, invalid identifying numbers, random internal IDs and no active beacons. Synthetic lab stays separate. The console can redact decoy text as well as real secrets.
 8. **Supply chain.** Full commit pins on workflow actions, least workflow permissions, static analysis and dependency audits, OIDC publishing with attestations, private disclosure guidance. All-extras audit is intentionally strict.
 
+## Recorded pilot results
+
+- Windows, Python 3.10 and 3.14. All 103 tests passed on each interpreter. The 3.14 run treated resource warnings as errors and measured 62% in-process line coverage. Subprocess and browser exercises are separate.
+- The built 1.0.1 wheel passed an installed CLI exercise with an isolated profile and Chrome. Tested initial discovery with the console closed, manual pin actions, one-time approval, Escape, 45-second expiry, global quarantine, launch via the generated VS Code command, three export formats and a stopped database restore. The original and restored audit checks both verified 17 records. The VS Code editor itself was not driven.
+- GitHub pip installation and source download succeeded. Checked package contents, reviewed links and ran the installed self-test outside the checkout. The dependency scanner could not look up the unpublished ShadowMCP version itself. The console dependencies were clean. The complete optional set reported Pillow 13.0.0. Both profiles remain subject to independent CI checks.
+- Ruff, mypy, Bandit, source and wheel builds passed locally. Refer to GitHub Actions for results on the exact revision, including any queued macOS runners. No native desktop, live third-party service or regulatory certification is implied.
+
 ## Checks to repeat before promoting a build
 
 - Run the commands in [CONTRIBUTING.md](CONTRIBUTING.md) from an isolated environment and inspect each OS result on the exact commit. Check the dependency audit separately from the test matrix.

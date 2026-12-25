@@ -6,7 +6,7 @@ Use this software on systems you administer or have explicit permission to test.
 
 ## Dependency advisory for 1.0.1
 
-The full optional dependency audit reported Pillow 13.0.0 under [GHSA-rr9w-vmjp-9cg9](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9), with no fixed version returned at the time of testing. The Streamlit and tray extras pull in Pillow. This is a dependency finding. Exploitability through ShadowMCP was not established. Keep those extras out of the pilot. Install only the core or `[console]` into a fresh environment. Recheck the resolved dependency tree on the intended platform. The all-extras audit remains a release gate.
+The full optional dependency audit reported Pillow 13.0.0 under [GHSA-rr9w-vmjp-9cg9](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9), with no fixed build available from PyPI at the time of testing. [Pillow lists 13.1.0 as the patched version](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9). The Streamlit and tray extras pull in Pillow. This is a dependency finding. Exploitability through ShadowMCP was not established. Keep those extras out of the pilot. Install only the core or `[console]` into a fresh environment. Recheck the resolved dependency tree on the intended platform. The console and full dependency audits run independently on every push to main or master. The full audit also runs on pull requests, weekly and before publishing. An all-extras failure remains a release blocker, including when the console check passes. No vulnerability is exempted. When the fix is available, verify the newly resolved version, rerun both checks and repeat the desktop and Streamlit tests before promotion.
 
 ## Scope
 

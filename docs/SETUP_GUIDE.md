@@ -33,6 +33,10 @@ The self-test checks default rules, credential interception, a changed tool defi
 
 For a repeatable install, replace `main` after the last `@` with the reviewed full Git commit ID. Save `python -m pip freeze` from the project interpreter with your test notes. For a downloaded source checkout run `python -m pip install ".[console]"` from the repository root. To download the project source archive with pip, use `python -m pip download --no-deps --dest packages "shadowmcp @ git+https://github.com/XaiverTLN/ShadowMCP.git@main"`. This archive still requires dependencies and build tools during installation. No PyPI release is assumed.
 
+When testing two commits with the same version number, pip may keep the earlier installation even with `--upgrade`. Use a fresh virtual environment for the new revision. Verify the commit using `python -m pip freeze` in that environment.
+
+The repository's `requirements.txt` installs the console profile. The development container installs this profile and runs a self-test. It does not automatically launch a dashboard or forward the operator ports. Run the interactive pilot on a local workstation.
+
 ## 2. Start the operator console
 
 Use **two terminals in the same project directory**. The following setup gives the pilot its own local database, policy, login token and approval history. If you already use `SHADOWMCP_DB` or `SHADOWMCP_POLICY`, clear those overrides in both pilot terminals first. Never point a pilot at business state.

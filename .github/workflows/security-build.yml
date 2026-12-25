@@ -12,7 +12,31 @@ permissions:
   contents: read
 
 jobs:
+  console:
+    name: Console dependencies and smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install the default operator profile
+        run: |
+          python -m pip install --upgrade pip setuptools wheel pip-audit
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Verify the console stays independent of optional imaging libraries
+        run: |
+          python -c "import importlib.util, nicegui; assert importlib.util.find_spec('PIL') is None, 'Unexpected Pillow dependency in the console profile'"
+          cd "$RUNNER_TEMP"
+          shadowmcp self-test
+      - name: Audit console and packaging dependencies
+        run: pip-audit --skip-editable --progress-spinner off
+
   audit-and-build:
+    name: All extras, development dependencies and distributions
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -25,11 +49,29 @@ jobs:
         run: |
           python -m pip install --upgrade pip build setuptools wheel
           python -m pip install -e ".[all,dev]"
+          python -m pip check
       - name: Build wheel and source archive
         run: python -m build
       - name: Audit all optional and development dependencies
         run: |
-          pip-audit --skip-editable --progress-spinner off --format json --output audit.json || {
-            python -c "import json; [print('::error::',d['name'],d['version'],v['id'],v['fix_versions']) for d in json.load(open('audit.json'))['dependencies'] for v in d.get('vulns', [])]"
-            exit 1
-          }
+          pip-audit --skip-editable --progress-spinner off --format json --output audit.json
+      - name: Identify affected packages and published fixes
+        if: failure() && hashFiles('audit.json') != ''
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          packages = json.loads(Path("audit.json").read_text())["dependencies"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as summary:
+              print("## All-extras dependency audit", file=summary)
+              print("This check includes Streamlit, the native tray, ADK and development tools.", file=summary)
+              print("The separate console job checks the default operator install.", file=summary)
+              for package in packages:
+                  for issue in package.get("vulns", []):
+                      fixes = ", ".join(issue["fix_versions"]) or "none returned by the registry"
+                      finding = f"{package['name']} {package['version']} / {issue['id']} / fixed versions {fixes}"
+                      print("::error title=Dependency advisory::" + finding)
+                      print("- " + finding, file=summary)
+          PY
