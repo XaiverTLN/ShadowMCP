@@ -84,3 +84,7 @@ def test_generated_config_runs_proxy_from_another_working_directory(tmp_path):
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=2)
+        if reader.ident is not None:
+            reader.join(timeout=2)
+        proc.stdout.close()
+        proc.stderr.close()

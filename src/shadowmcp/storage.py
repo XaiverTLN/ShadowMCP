@@ -65,6 +65,16 @@ def _refuse_symlink(path: Path) -> None:
         raise OSError(f"Refusing symlinked ShadowMCP state file: {path}")
 
 
+def sensitive_field(name: str) -> bool:
+    """Match segmented and camelCase credentials consistently in logs and model requests."""
+    normalized = re.sub("[^a-z0-9]", "", name.casefold())
+    return any(tag in normalized for tag in (
+        "password", "passwd", "secret", "apikey", "accesskey", "credential", "token",
+        "authorization", "privatekey", "sessioncookie", "setcookie", "clientassertion",
+        "connectionstring", "databaseurl", "socialsecurity", "cardnumber",
+    )) or normalized in {"cookie", "signature", "ssn", "cvv", "cvc"}
+
+
 def _redact(value: Any) -> Any:
     return _redact_bounded(value, 0, [2048])
 
@@ -88,9 +98,7 @@ def _redact_bounded(value: Any, depth: int, budget: list[int]) -> Any:
                 cleaned["_shadowmcp_truncated_items"] = True
                 break
             name = str(_redact_bounded(str(key)[:256], depth + 1, budget))
-            if any(token in name.casefold() for token in
-                   ("password", "secret", "api_key", "apikey", "access_key", "credential",
-                    "token", "authorization", "private_key")):
+            if sensitive_field(name):
                 cleaned[name] = "[REDACTED_SECRET]"
             else:
                 cleaned[name] = _redact_bounded(item, depth + 1, budget)
@@ -405,6 +413,8 @@ class SQLiteStore:
 
     def clear_for_tests(self) -> None:
         """Reset persisted state for the legacy facade's explicit test reset hook."""
+        if not os.getenv("PYTEST_CURRENT_TEST"):
+            raise RuntimeError("State reset is restricted to pytest")
         with self.transaction() as conn:
             for statement in (
                 "DELETE FROM events", "DELETE FROM pending_reviews", "DELETE FROM verdict_cache",

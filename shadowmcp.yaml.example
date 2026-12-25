@@ -11,6 +11,7 @@ thresholds:
 stage2:
   provider: none
   secondary_provider: ""
+  secondary_model: ""
   model: llama3.1:8b
   base_url: http://localhost:11434/v1
   timeout_seconds: 6
@@ -20,9 +21,12 @@ pinning:
   enabled: true
   on_drift: review
   strict_first_seen: true
+# Managed by the console. Each fingerprint authorizes one exact request context.
+approved_calls: []
 allowlisted_tools: []
 allowlisted_domains: []
 custom_deny_patterns: []
 alerts:
   local_ui_notify_url: http://127.0.0.1:8502/internal/notify
+  # Optional. Protect the whole file as a secret if a webhook URL contains a token.
   webhook_url: ""

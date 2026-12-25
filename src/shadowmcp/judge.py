@@ -20,7 +20,7 @@ from .keyring_store import get_key
 from .network import post_json
 from .normalizer import normalize_payload
 from .policy import ShadowMCPPolicy, policy_hash
-from .storage import SQLiteStore
+from .storage import SQLiteStore, sensitive_field
 
 PROVIDER_URLS = {
     "openai": "https://api.openai.com/v1",
@@ -96,9 +96,7 @@ def redact_payload(value: Any) -> Any:
         result: dict[str, Any] = {}
         for key, item in value.items():
             name = llm_client.redact_sensitive_text(str(key))
-            if any(token in name.casefold() for token in
-                   ("password", "secret", "api_key", "apikey", "access_key", "credential",
-                    "token", "authorization", "private_key")):
+            if sensitive_field(name):
                 result[name] = "[REDACTED_SECRET]"
             else:
                 result[name] = redact_payload(item)

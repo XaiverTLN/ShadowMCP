@@ -77,7 +77,6 @@ CANARY_ALERTS: deque[dict[str, Any]] = deque(maxlen=1000)
 MCP_TOOL_REGISTRY: dict[str, dict[str, Any]] = {}
 _CUSTOM_CALLS: dict[str, deque[tuple[float, str]]] = defaultdict(deque)
 _EVENT_COUNT = 0
-_CANARY_COUNT = 0
 _SERVER_QUARANTINED = False
 _STATE_STORE: SQLiteStore | None = None
 
@@ -226,10 +225,7 @@ def _next_event_id() -> str:
 
 
 def _next_canary_id() -> str:
-    global _CANARY_COUNT
-    with _LOCK:
-        _CANARY_COUNT += 1
-        return f"CANARY-{_CANARY_COUNT % 10000:04d}-ORL"
+    return f"CANARY-{secrets.token_urlsafe(16)}"
 
 
 INTERNAL_DATA_TOOLS = frozenset({"read_env_secrets", "read_config", "query_customer_db", "query_database", "read_database"})
@@ -1177,7 +1173,7 @@ def export_protected_mcp_config(
 def reset_state_for_tests() -> None:
     if not os.getenv("PYTEST_CURRENT_TEST"):
         raise RuntimeError("State reset is restricted to pytest")
-    global _EVENT_COUNT, _CANARY_COUNT, _SERVER_QUARANTINED
+    global _EVENT_COUNT, _SERVER_QUARANTINED
     with _LOCK:
         EVENTS.clear()
         CANARY_ALERTS.clear()
@@ -1186,7 +1182,7 @@ def reset_state_for_tests() -> None:
         _CUSTOM_CALLS.clear()
         MCP_TOOL_REGISTRY.clear()
         POST_BLOCK_TIMINGS.clear()
-        _EVENT_COUNT = _CANARY_COUNT = 0
+        _EVENT_COUNT = 0
         _SERVER_QUARANTINED = False
     _EVENT_LOG.clear()
     _get_state_store().clear_for_tests()

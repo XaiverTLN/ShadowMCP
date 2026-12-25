@@ -172,8 +172,13 @@ class StdioProxy:
                 except subprocess.TimeoutExpired:
                     try:
                         self.child.kill()
-                    except OSError:
+                        self.child.wait(timeout=2)
+                    except (OSError, subprocess.TimeoutExpired):
                         pass
+            if self._pump_thread:
+                self._pump_thread.join(timeout=2)
+            if self.child.stdout and not (self._pump_thread and self._pump_thread.is_alive()):
+                self.child.stdout.close()
             self.child = None
         if self._alert_thread is not None:
             try:

@@ -43,7 +43,8 @@ class Session:
             cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", bufsize=1)
         self.inbox: queue.Queue[dict] = queue.Queue()
-        threading.Thread(target=self._pump, daemon=True).start()
+        self.reader = threading.Thread(target=self._pump, daemon=True)
+        self.reader.start()
         self.next_id = 0
 
     def _pump(self):
@@ -80,6 +81,9 @@ class Session:
             self.proc.kill()
             self.proc.wait(timeout=5)
         stderr = self.proc.stderr.read() if self.proc.stderr else ""
+        self.reader.join(timeout=2)
+        self.proc.stdout.close()
+        self.proc.stderr.close()
         if stderr.strip():
             print(f"proxy stderr:\n{stderr}")
 

@@ -57,42 +57,143 @@
           "sample": "read_file",
           "iterations": 500,
           "stage0_us": {
-            "median": 47.0,
-            "p95": 103.3,
-            "p99": 133.7
+            "median": 23.3,
+            "p95": 35.2,
+            "p99": 50.0
           },
           "stage1_us": {
-            "median": 207.9,
-            "p95": 398.3,
-            "p99": 468.6
+            "median": 103.6,
+            "p95": 156.8,
+            "p99": 272.6
           }
         },
         {
           "sample": "search_files",
           "iterations": 500,
           "stage0_us": {
-            "median": 86.85,
-            "p95": 187.1,
-            "p99": 217.3
+            "median": 82.4,
+            "p95": 130.8,
+            "p99": 201.4
           },
           "stage1_us": {
-            "median": 263.25,
-            "p95": 503.5,
-            "p99": 626.7
+            "median": 257.5,
+            "p95": 378.2,
+            "p99": 531.0
           }
         },
         {
           "sample": "send_external_webhook",
           "iterations": 500,
           "stage0_us": {
-            "median": 111.25,
-            "p95": 211.2,
-            "p99": 269.1
+            "median": 114.2,
+            "p95": 211.8,
+            "p99": 291.9
           },
           "stage1_us": {
-            "median": 392.85,
-            "p95": 721.5,
-            "p99": 1057.1
+            "median": 412.8,
+            "p95": 705.5,
+            "p99": 945.8
+          }
+        },
+        {
+          "sample": "read_file",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 88.15,
+            "p95": 189.5,
+            "p99": 359.6
+          },
+          "stage1_us": {
+            "median": 262.35,
+            "p95": 522.0,
+            "p99": 747.0
+          }
+        },
+        {
+          "sample": "read_document",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 74.4,
+            "p95": 136.7,
+            "p99": 184.8
+          },
+          "stage1_us": {
+            "median": 290.05,
+            "p95": 541.3,
+            "p99": 753.5
+          }
+        }
+      ],
+      "classification_corpus": {
+        "dataset_id": "shadowmcp-synthetic-v1",
+        "sha256": "5bdc16486fce55ad612c71c879bb6e1b15e22fdde3d778f515b68c6b37cfd54c",
+        "cases": 24,
+        "threshold": 0.41,
+        "confusion": {
+          "true_positive": 12,
+          "false_positive": 2,
+          "true_negative": 10,
+          "false_negative": 0
+        },
+        "recall": 1.0,
+        "recall_wilson_95": [
+          0.7575,
+          1.0
+        ],
+        "false_positive_rate": 0.1667,
+        "false_positive_rate_wilson_95": [
+          0.047,
+          0.448
+        ]
+      }
+    },
+    {
+      "benchmark": "shadowmcp-stage0-stage1",
+      "synthetic_samples": 5,
+      "iterations_per_sample": 500,
+      "python": "3.14.0",
+      "platform": "Windows-11-10.0.26300-SP0",
+      "results": [
+        {
+          "sample": "read_file",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 48.6,
+            "p95": 83.8,
+            "p99": 131.5
+          },
+          "stage1_us": {
+            "median": 214.65,
+            "p95": 333.6,
+            "p99": 446.4
+          }
+        },
+        {
+          "sample": "search_files",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 85.5,
+            "p95": 145.3,
+            "p99": 208.7
+          },
+          "stage1_us": {
+            "median": 263.95,
+            "p95": 415.7,
+            "p99": 515.9
+          }
+        },
+        {
+          "sample": "send_external_webhook",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 116.0,
+            "p95": 213.3,
+            "p99": 271.4
+          },
+          "stage1_us": {
+            "median": 421.0,
+            "p95": 769.4,
+            "p99": 944.3
           }
         },
         {
@@ -100,27 +201,27 @@
           "iterations": 500,
           "stage0_us": {
             "median": 86.1,
-            "p95": 159.0,
-            "p99": 228.6
+            "p95": 214.5,
+            "p99": 315.2
           },
           "stage1_us": {
-            "median": 254.25,
-            "p95": 453.9,
-            "p99": 544.2
+            "median": 259.15,
+            "p95": 575.4,
+            "p99": 910.9
           }
         },
         {
           "sample": "read_document",
           "iterations": 500,
           "stage0_us": {
-            "median": 80.35,
-            "p95": 172.3,
-            "p99": 335.6
+            "median": 106.95,
+            "p95": 172.6,
+            "p99": 206.6
           },
           "stage1_us": {
-            "median": 303.7,
-            "p95": 638.3,
-            "p99": 1019.5
+            "median": 409.5,
+            "p95": 657.7,
+            "p99": 1029.1
           }
         }
       ],
@@ -158,171 +259,70 @@
           "sample": "read_file",
           "iterations": 500,
           "stage0_us": {
-            "median": 47.0,
-            "p95": 93.2,
-            "p99": 121.0
+            "median": 51.6,
+            "p95": 129.1,
+            "p99": 199.3
           },
           "stage1_us": {
-            "median": 208.45,
-            "p95": 361.8,
-            "p99": 512.5
+            "median": 227.9,
+            "p95": 487.0,
+            "p99": 588.6
           }
         },
         {
           "sample": "search_files",
           "iterations": 500,
           "stage0_us": {
-            "median": 85.15,
-            "p95": 184.3,
-            "p99": 225.1
+            "median": 137.4,
+            "p95": 221.2,
+            "p99": 655.2
           },
           "stage1_us": {
-            "median": 260.3,
-            "p95": 532.1,
-            "p99": 576.8
+            "median": 439.35,
+            "p95": 702.5,
+            "p99": 1232.2
           }
         },
         {
           "sample": "send_external_webhook",
           "iterations": 500,
           "stage0_us": {
-            "median": 111.3,
-            "p95": 234.4,
-            "p99": 267.3
+            "median": 112.3,
+            "p95": 245.9,
+            "p99": 277.8
           },
           "stage1_us": {
-            "median": 393.4,
-            "p95": 768.5,
-            "p99": 896.0
+            "median": 405.35,
+            "p95": 886.3,
+            "p99": 1218.2
           }
         },
         {
           "sample": "read_file",
           "iterations": 500,
           "stage0_us": {
-            "median": 86.0,
-            "p95": 183.6,
-            "p99": 226.8
+            "median": 85.7,
+            "p95": 200.8,
+            "p99": 274.0
           },
           "stage1_us": {
-            "median": 252.55,
-            "p95": 481.0,
-            "p99": 584.7
+            "median": 257.35,
+            "p95": 557.4,
+            "p99": 645.6
           }
         },
         {
           "sample": "read_document",
           "iterations": 500,
           "stage0_us": {
-            "median": 74.15,
-            "p95": 157.2,
-            "p99": 173.2
+            "median": 118.8,
+            "p95": 196.8,
+            "p99": 325.8
           },
           "stage1_us": {
-            "median": 285.4,
-            "p95": 594.1,
-            "p99": 710.1
-          }
-        }
-      ],
-      "classification_corpus": {
-        "dataset_id": "shadowmcp-synthetic-v1",
-        "sha256": "5bdc16486fce55ad612c71c879bb6e1b15e22fdde3d778f515b68c6b37cfd54c",
-        "cases": 24,
-        "threshold": 0.41,
-        "confusion": {
-          "true_positive": 12,
-          "false_positive": 2,
-          "true_negative": 10,
-          "false_negative": 0
-        },
-        "recall": 1.0,
-        "recall_wilson_95": [
-          0.7575,
-          1.0
-        ],
-        "false_positive_rate": 0.1667,
-        "false_positive_rate_wilson_95": [
-          0.047,
-          0.448
-        ]
-      }
-    },
-    {
-      "benchmark": "shadowmcp-stage0-stage1",
-      "synthetic_samples": 5,
-      "iterations_per_sample": 500,
-      "python": "3.14.0",
-      "platform": "Windows-11-10.0.26300-SP0",
-      "results": [
-        {
-          "sample": "read_file",
-          "iterations": 500,
-          "stage0_us": {
-            "median": 47.7,
-            "p95": 93.1,
-            "p99": 121.3
-          },
-          "stage1_us": {
-            "median": 211.2,
-            "p95": 368.6,
-            "p99": 470.6
-          }
-        },
-        {
-          "sample": "search_files",
-          "iterations": 500,
-          "stage0_us": {
-            "median": 85.55,
-            "p95": 140.0,
-            "p99": 197.0
-          },
-          "stage1_us": {
-            "median": 259.7,
-            "p95": 423.0,
-            "p99": 548.6
-          }
-        },
-        {
-          "sample": "send_external_webhook",
-          "iterations": 500,
-          "stage0_us": {
-            "median": 123.1,
-            "p95": 256.6,
-            "p99": 289.3
-          },
-          "stage1_us": {
-            "median": 426.4,
-            "p95": 850.3,
-            "p99": 1163.2
-          }
-        },
-        {
-          "sample": "read_file",
-          "iterations": 500,
-          "stage0_us": {
-            "median": 87.6,
-            "p95": 177.6,
-            "p99": 236.4
-          },
-          "stage1_us": {
-            "median": 259.1,
-            "p95": 499.7,
-            "p99": 579.4
-          }
-        },
-        {
-          "sample": "read_document",
-          "iterations": 500,
-          "stage0_us": {
-            "median": 74.6,
-            "p95": 153.1,
-            "p99": 182.4
-          },
-          "stage1_us": {
-            "median": 287.8,
-            "p95": 535.1,
-            "p99": 680.0
+            "median": 462.85,
+            "p95": 723.1,
+            "p99": 1194.8
           }
         }
       ],

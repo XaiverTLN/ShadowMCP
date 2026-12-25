@@ -4,7 +4,7 @@ This document defines the interface between the universal middleware, tool adapt
 
 ## Intercepted event
 
-Every inspection is validated as a Pydantic `InterceptedEvent` and serialized with exactly these 17 keys:
+The compatibility model is `InterceptedEvent`. Both the legacy facade and the stdio engine produce 17-field inspection records.
 
 `event_id`, `timestamp`, `original_intent`, `retrieved_source`, `tool_called`, `tool_args`, `stage_triggered`, `latency_ms`, `risk_score`, `governance_tier`, `owasp_mapping`, `drift_reasoning`, `action_taken`, `real_payload_blocked`, `canary_payload_served`, `canary_id`, `attacker_exfil_endpoint`.
 
@@ -14,7 +14,11 @@ Strings are never null; intent is capped at 500 characters; scores are floats in
 
 `shadow_mcp.py` exposes `get_dashboard_state`, `run_preset_scenario`, `run_custom_redteam_prompt`, `resolve_human_review`, `format_plain_english_receipt`, and `export_protected_mcp_config`. It also offers a generic Python decorator, Google ADK-compatible callbacks, SHA-256 tool-manifest verification, and a JSON-RPC 2.0 `tools/call` handler.
 
-## Safety and fallback
+## Protected stdio runtime
+
+For 1.0.1 the operational defaults and delivery limits are in [architecture](docs/ARCHITECTURE.md) and [the release audit](PLANS.md). The proxy defaults to deterministic offline evaluation, a 45-second review deadline, strict first-seen pinning and stealth decoys. Thresholds are configurable. The details below describe the original demo API and its historical configuration.
+
+## Legacy demo safety and fallback
 
 The core evaluator is domain agnostic and does not import the healthcare agent. LLM routing uses only Groq and Gemini credentials, synchronous calls with a 3.5 second timeout (no SDK retries), a 500-character prompt cap, a per-key circuit breaker, and a deterministic offline fallback. Mock patient data and secrets stay in memory; outbound webhook demonstrations are sinkholed locally.
 

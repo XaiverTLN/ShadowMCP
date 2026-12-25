@@ -107,16 +107,14 @@ def redact_sensitive_text(value: str) -> str:
 
 def redact_sensitive_values(value: Any) -> Any:
     """Redact credentials by field name as well as by recognizable string format."""
+    from .storage import sensitive_field
     if isinstance(value, str):
         return redact_sensitive_text(value)
     if isinstance(value, dict):
         result = {}
         for key, item in value.items():
             name = redact_sensitive_text(str(key))
-            folded = name.casefold()
-            if any(token in folded for token in
-                   ("password", "secret", "api_key", "apikey", "access_key", "credential",
-                    "token", "authorization", "private_key")):
+            if sensitive_field(name):
                 result[name] = "[REDACTED_SECRET]"
             else:
                 result[name] = redact_sensitive_values(item)

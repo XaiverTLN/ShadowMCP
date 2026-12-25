@@ -1,59 +1,38 @@
-# ShadowMCP v1.0 Upgrade Record
+# ShadowMCP 1.0.1 release audit and handoff
 
-This file records work on the original ShadowMCP checkout against the supplied PDF. The existing
-program was upgraded in place. The synthetic healthcare target remains under
-`examples/rag_healthcare_agent/`; no replacement application was created.
+Reviewed 25 December 2026 against all 33 pages of the supplied **ShadowMCP v1.0 engineering specification**. This tracks the original repository and its existing public API. It records implementation differences and evidence rather than treating a passing unit test as proof of a deployment.
 
-## Existing components and current roles
+**Recommendation** Start a synthetic, single-operator pilot with `[console]`. Hold the full optional distribution and general business rollout. See [setup](docs/SETUP_GUIDE.md), [security](SECURITY.md), [benchmark](BENCHMARK.md) and [live CI history](https://github.com/XaiverTLN/ShadowMCP/actions).
 
-| Path | Current v1.0 role |
-|---|---|
-| `src/shadowmcp/core.py` | Compatibility facade, canonical 17-field events, dashboard/demo APIs, taint and persisted state integration. |
-| `src/shadowmcp/proxy.py` | stdio MCP firewall, paginated manifest inspection, review wait, child environment scrub, output taint scan. |
-| `src/shadowmcp/engine.py` | Stage 0 to Stage 2 routing engine, rate limits, canary routing, raise-only judge floor. |
-| `src/shadowmcp/normalizer.py`, `rules.py` | Bounded NFKC/URL/path/Base64/hex/IP views and deterministic security checks. |
-| `src/shadowmcp/policy.py`, `storage.py` | Validated YAML, guarded regexes, SQLite WAL state, review queue, cache, pins, hash chain. |
-| `src/shadowmcp/pinning.py`, `judge.py` | Canonical manifest pins and drift checks; universal OpenAI-compatible Stage 2 provider adapter. |
-| `src/shadowmcp/notifier.py`, `keyring_store.py`, `canary.py` | Authenticated loopback control, environment/keyring credentials, inert synthetic decoys. |
-| `src/shadowmcp/cli.py`, `dashboard.py`, `nicegui_dashboard.py`, `app.py` | CLI, existing Streamlit SOC demo, and NiceGUI live operator console. |
-| `src/shadowmcp/adapters/`, `shadow_mcp.py` | Existing Python/ADK integrations and backwards-compatible import shim. |
-| `examples/rag_healthcare_agent/` | Separate synthetic vulnerable demo target. |
+## Requirements and verification
 
-## Completed work
+| Specification | Delivered and checked | Remaining limits or differences |
+| --- | --- | --- |
+| Pages 1–8, 29–30 · M1 package and compatibility | `src/shadowmcp`, MIT license, scripts and extras, original `shadow_mcp` facade, 17-field events, separate synthetic example. `test_package.py`, `test_shadowmcp.py`, `test_exporter.py` and clean wheel checks. | Existing module and test names retained where practical. Python and ADK callbacks are compatibility surfaces. No end-to-end Google ADK deployment verified. |
+| Pages 15–18, 20–21, 30 · M2 state and policy | SQLite WAL, autocommit, immediate writes and retry, schema version 1, six functional tables plus migration history, pruning and chain verification. `test_business.py` runs four writers and two readers, checks retention and tail deletion. YAML validation, safe loading, atomic saves, reload and bounded custom patterns. | Same-user local database. No remote signing or independent immutable checkpoint. Schema version 1 cannot open newer databases. Test restore against a copy of any pre-existing deployment. |
+| Pages 9, 11–12, 30 · M3 inspection | Bounded Unicode, URL, file path, Base64, hex and IP views. Rules for secret material, destructive commands, traversal, suspicious URLs and indirect instructions. Persisted taint for sensitive reads and suspicious output. Hypothesis checks, synthetic deterministic latency and multi-destination regressions. | Heuristics can miss unusual tools and misclassify benign calls. The latency benchmark excludes models, storage, child execution and operator waits. |
+| Pages 10–11, 30 · M4 tool changes | Paginated discovery, canonical SHA-256 over name, title, descriptions, schemas, annotations and metadata, per-definition and combined description checks. First-seen and changed definitions withheld, diffs and explicit approval. `test_proxy.py` and `test_business.py`. | Changes surface in Pinned tools and alerts. A changed definition cannot be released from a normal call approval dialog. Client refresh may be required. |
+| Pages 12–15, 30–31 · M5 optional judge | Environment/keyring lookup, OpenAI-compatible and Anthropic request formats, local Ollama discovery, secondary model, expiry cache, nonce-delimited redacted arguments, strict verdict, 429 cooldown and deterministic risk floor. Tests use simulated providers and local fixtures. | No paid provider, production webhook, deployment-specific Azure route, live Ollama generation or price claim verified. Credential presence is distinct from successful API access. Local discovery requires opt-in configuration for actual use. |
+| Pages 18–21, 31 · M6 stdio | Framing, bounded request size, environment scrubbing, pinned calls, strict onboarding, audit observations, review expiry, scoped approvals, passive decoys, quarantine and output scan. Real Python MCP SDK against an inert server, synthetic healthcare scenario and CLI rehearsal. | Only stdio tool calls are governed. Audit mode forwards even risky requests. Remembered grants bind to the exact request and context. No unlimited tool grants. The domain allowlist is shared across the policy. |
+| Pages 21–26, 31–32 · M7 operator workflow | CLI and authenticated NiceGUI web console. Incremental event rows, filters, inspector, policy preview, pin diffs, decoy history, integrity exports, live review queue and countdown, contrast and executive views, tray implementation and Streamlit compatibility. Headless Chrome exercised sign-in, refresh, pin approval, review, quarantine, editor, audit and CSV. | Web defaults to 8765 to coexist with Streamlit. Local IPC uses 8502. Native tray, foreground focus and OS notifications need physical desktop testing. No global Enter-to-approve. Draft tests stay offline. Logs use JSON. No formal accessibility audit, guaranteed alert latency or independent proof that every decoy is indistinguishable. |
+| Pages 26–29, 32 · M7 hardening | See the eight control groups below and `test_business.py`, `test_notifier_release.py`, `test_cli_release.py` and `test_operator_integration.py`. | Test the actual endpoint OS permissions and network boundary. CI's all-extras audit remains a blocker. |
+| Pages 29–33 · M8 release gates | Fixed 10/14 dev/holdout split of 24 original synthetic cases, checksum, Wilson intervals and three latency trials. Python 3.10–3.13 OS matrix, pinned actions, static checks, build, fresh console wheel install, audit and tag-based OIDC release workflow. | Internal regression cases only. Two of twelve benign examples flagged. PyPI publishing and attestations require a configured trusted publisher and a passing release run. No release tag or registry publication made. |
 
-- [x] Inspected the original project and mapped the PDF requirements to its existing components.
-- [x] Recorded security and product invariants in `AGENTS.md`.
-- [x] Moved the existing package to `src/shadowmcp` and updated package metadata and optional UI dependencies.
-- [x] Preserved the original facade and 17-field event contract.
-- [x] Added Stage 0 normalization and Stage 1 deterministic tool and output rules.
-- [x] Added SQLite WAL persistence, review queue, runtime flags, verdict cache, pins and audit hash chain.
-- [x] Added safe policy loading, validation, hot reload and atomic policy writes.
-- [x] Added canonical manifest hashes, poisoning/drift checks and pagination in the stdio proxy.
-- [x] Added provider judging, keyring lookup, inert canaries and authenticated loopback notifications.
-- [x] Connected dashboard review decisions to the shared proxy review queue; approval is explicit and timeout blocks.
-- [x] Added the NiceGUI operator console with live events, pending review actions, canary metadata, and persistent quarantine control.
-- [x] Added CLI entry points for proxy, dashboard, policy, audit, pin approval, quarantine and self-check.
-- [x] Added a synthetic Stage 0/Stage 1 latency benchmark and scheduled dependency audit/package build CI.
-- [x] Updated README, setup guide, security and architecture documentation.
+## Eight safety control groups
 
-## Release validation
+1. **Local interface.** Authenticated web sign-in with a per-launch token, HttpOnly same-site session, HTTP and WebSocket origin checks and loopback binding. Internal notifications and review endpoints use a separate bearer token.
+2. **Child process.** Separate argv, no shell, explicit environment exceptions. Generated clients isolate proxy imports from the working directory. The wrapped process retains OS rights.
+3. **Policy.** Safe YAML, schema checks, regex limits, activation tests and runtime timeouts. A missing active policy causes a request error.
+4. **Local files.** Private default POSIX directory, private files, link checks and atomic token and policy replacement. Windows uses inherited account ACLs. No guarantee against a hostile account controlling parent directories.
+5. **Outbound traffic.** Public-address checks and IP pinning with TLS hostname validation for remote judges and webhooks. No redirects. Typed redaction and metadata-only alerts. Tool-initiated network traffic requires OS restrictions.
+6. **Resource use.** Per-session limits, bounded pending reviews, inspection limits, bounded alert queue and retention with a checkpoint. Monitor total disk use separately.
+7. **Inert deception.** Synthetic addresses, invalid identifying numbers, random internal IDs and no active beacons. Synthetic lab stays separate. The console can redact decoy text as well as real secrets.
+8. **Supply chain.** Full commit pins on workflow actions, least workflow permissions, static analysis and dependency audits, OIDC publishing with attestations, private disclosure guidance. All-extras audit is intentionally strict.
 
-- [x] Review the implementation areas against the PDF checklist and preserve the existing ShadowMCP facade.
-- [x] Run the complete suite: 76 passed.
-- [x] Run Ruff, mypy, Bandit, `pip check`, and `pip-audit`; no source findings or vulnerable installed dependencies.
-- [x] Build the 1.0.0 wheel and sdist, install the wheel into an isolated target, and run its self-test.
-- [x] Start the wheel-installed NiceGUI console and verify an HTTP 200 response and console title.
-- [x] Exercise the Stage 1 cold-path latency bound, including startup of the persistent SQLite reader.
-- [ ] Validate third-party MCP-client configuration in a separate installation; no external MCP server/client was available in this environment.
-- [ ] Publish the first PyPI release after the repository owner configures PyPI Trusted Publishing for this GitHub workflow. Until then, the documented Git URL install is available after the repository push.
+## Checks to repeat before promoting a build
 
-The current product is a local MCP firewall and operator console. Centralized SSO, multi-tenant hosting,
-and remote fleet management remain outside the documented v1.0 threat model.
-
-## Useful continuation commands
-
-```powershell
-cd C:\Users\nealx\.vscode\ML+CYBS\ShadowMCP
-git status --short
-python -m pip install "shadowmcp[ui] @ git+https://github.com/XaiverTLN/ShadowMCP.git"
-```
+- Run the commands in [CONTRIBUTING.md](CONTRIBUTING.md) from an isolated environment and inspect each OS result on the exact commit. Check the dependency audit separately from the test matrix.
+- Install the reviewed Git commit in a fresh environment and run the [operator rehearsal](docs/SETUP_GUIDE.md#3-rehearse-before-connecting-a-real-server). Check approval, timeout, quarantine, restart and backup restore on the intended workstations.
+- Keep optional desktop and Streamlit dependencies out of the pilot. Re-evaluate [the Pillow advisory](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9) against the resolved dependencies. Require a passing all-extras scan before publishing the full package.
+- Validate the exact MCP clients, optional providers, desktop notifications and any webhook receivers using synthetic inputs. Review false positives and missed calls against a separate representative dataset. Do not optimize against the locked test split.
+- Have the deployment owner establish access control, file permissions, outbound restrictions, incident response and retention. This repository does not implement multi-tenant authorization, SSO, remote policy distribution or host isolation.

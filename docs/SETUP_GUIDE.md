@@ -1,303 +1,158 @@
-# ShadowMCP setup and usage guide
+# ShadowMCP 1.0.1 setup and operator guide
 
-This guide takes you from download to a working dashboard, then shows how to protect your own
-tools. Commands are for **Windows PowerShell**; macOS/Linux equivalents are noted.
+**Start here for the first test.** Use a trusted workstation, a standard user account and a new project directory. Plan for one operator and synthetic data only. No cloud account is required. Leave Stage 2, remote alerts, audit-only mode and the optional desktop and Streamlit extras off for the pilot.
 
-- [1. Requirements](#1-requirements)
-- [2. Download](#2-download)
-- [3. Install](#3-install)
-- [4. Configure (optional)](#4-configure-optional)
-- [5. Run the dashboard](#5-run-the-dashboard)
-- [6. Use the dashboard](#6-use-the-dashboard)
-- [7. Run the demo agent over real MCP](#7-run-the-demo-agent-over-real-mcp)
-- [8. Protect your own tools](#8-protect-your-own-tools)
-- [9. Run the tests](#9-run-the-tests)
-- [10. Troubleshooting](#10-troubleshooting)
-- [11. Security notes](#11-security-notes)
+## 1. Install in a new environment
 
----
+In the VS Code terminal, confirm `python --version` (3.10+) and `git --version`. On macOS or Linux substitute `python3` for `python` before activating the environment. For an existing installation, read [Upgrades and rollback](#8-upgrades-and-rollback) first.
 
-## 1. Requirements
-
-- **Python 3.10–3.13** for the declared support matrix. Check with `py --version` (Windows) or `python3 --version`.
-- **Git** to clone the repository, or download the ZIP from GitHub.
-- A modern browser (Chrome, Edge, Firefox).
-- *Optional:* a [Groq](https://console.groq.com) and/or [Google Gemini](https://aistudio.google.com) API key for the live LLM judge. **Not needed** to run the demo.
-- *Optional:* Node.js, only if you want to wrap Node-based MCP servers such as `@modelcontextprotocol/server-filesystem`.
-
-## 2. Download
-
-To install ShadowMCP into the active environment for any VS Code project, open that project's
-terminal and run:
+**PowerShell on Windows**
 
 ```powershell
-python -m pip install "shadowmcp[ui] @ git+https://github.com/XaiverTLN/ShadowMCP.git"
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install "shadowmcp[console] @ git+https://github.com/XaiverTLN/ShadowMCP.git@main"
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\shadowmcp.exe --version
+.\.venv\Scripts\shadowmcp.exe self-test
+```
+
+**macOS and Linux**
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install "shadowmcp[console] @ git+https://github.com/XaiverTLN/ShadowMCP.git@main"
+python -m pip check
+shadowmcp --version
 shadowmcp self-test
 ```
 
-For the native window and system tray, install the desktop extra instead:
+The self-test checks default rules, credential interception, a changed tool definition and a temporary audit chain. Expect `1.0.1`, `"ok": true` and no external provider or protected server calls. It does not test an existing operator database or custom policy.
+
+For a repeatable install, replace `main` after the last `@` with the reviewed full Git commit ID. Save `python -m pip freeze` from the project interpreter with your test notes. For a downloaded source checkout run `python -m pip install ".[console]"` from the repository root. To download the project source archive with pip, use `python -m pip download --no-deps --dest packages "shadowmcp @ git+https://github.com/XaiverTLN/ShadowMCP.git@main"`. This archive still requires dependencies and build tools during installation. No PyPI release is assumed.
+
+## 2. Start the operator console
+
+Use **two terminals in the same project directory**. The following setup gives the pilot its own local database, policy, login token and approval history. If you already use `SHADOWMCP_DB` or `SHADOWMCP_POLICY`, clear those overrides in both pilot terminals first. Never point a pilot at business state.
+
+**Run this block in each PowerShell terminal.** The first line affects only that terminal session.
 
 ```powershell
-python -m pip install "shadowmcp[desktop] @ git+https://github.com/XaiverTLN/ShadowMCP.git"
-shadowmcp desktop
+Remove-Item Env:SHADOWMCP_DB,Env:SHADOWMCP_POLICY,Env:SHADOWMCP_EVENT_LOG -ErrorAction SilentlyContinue
+$env:SHADOWMCP_STATE_DIR = Join-Path $env:USERPROFILE '.shadowmcp-pilot'
+$sm = (Resolve-Path .\.venv\Scripts\shadowmcp.exe).Path
 ```
 
-Use the `python` command from the interpreter you selected in VS Code. It creates the `shadowmcp`
-CLI in that same environment. The GitHub source install is available before the first PyPI
-publication; after publication, `python -m pip install "shadowmcp[ui]"` will be the normal release
-install.
-
-For development or a local editable checkout, clone the repository below instead.
+**In terminal A** initialize the policy once, validate it and start the console. On later launches skip `policy init`. Existing policies are preserved by default.
 
 ```powershell
-git clone https://github.com/XaiverTLN/ShadowMCP.git
-cd ShadowMCP
+& $sm policy init
+& $sm policy validate
+& $sm ui
 ```
 
-Or on GitHub click **Code → Download ZIP**, unzip it, and open a terminal in the unzipped folder.
-
-## 3. Install
+**In terminal B** copy the token for this run. Open [the operator console](http://127.0.0.1:8765/) in a local browser. Paste the token and choose **Open console**. Clear your clipboard after signing in. Avoid synced clipboard history. Never paste the token into chat, a URL or an issue.
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -e ".[ui]"
+Get-Content -Raw -LiteralPath "$env:SHADOWMCP_STATE_DIR\ui.token" | Set-Clipboard
 ```
-
-macOS / Linux:
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[ui]"
-```
-
-> If PowerShell refuses to run scripts, you don't need to activate the venv: every command in this
-> guide calls `.venv\Scripts\python.exe` directly.
-
-## 4. Configure (optional)
-
-Copy the example file and edit it in a text editor:
 
 ```powershell
-copy .env.example .env
-notepad .env
+Set-Clipboard -Value ' '
 ```
 
-`.env` is ignored by git. **Never commit it and never paste keys into issues or chats.**
+**macOS or Linux equivalent** in each terminal, in place of the PowerShell setup block
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `GROQ_API_KEY` | blank | Primary Stage 2 judge. Blank = skip Groq. |
-| `GEMINI_API_KEY` | blank | Fallback judge, canary and review-brief text. Blank = local templates. |
-| `SHADOWMCP_OPERATOR_PASSCODE` | blank | **Set this to use the kill switch and the human-review Approve / Quarantine buttons.** Blank keeps them locked. |
-| `JUDGE_PASSCODE` | blank | Optional: lifts the 3-calls-per-minute limit on the custom tester. |
-| `SHADOWMCP_REQUIRE_BYOK` | `1` | `1` = visitors must enter their own keys in the sidebar; `0` = the dashboard may use the keys in `.env` (local use only). |
-| `SHADOWMCP_DETERMINISTIC_PRESETS` | `1` | `1` = the three preset buttons always land on SAFE / HONEYPOT / REVIEW. |
-| `GROQ_MODEL`, `GEMINI_FLASH_MODEL`, `GEMINI_PRO_MODEL` | see file | Model IDs; change if a provider retires a model. |
-| `LLM_TIMEOUT_SECONDS` | `3.5` | Per-call timeout before falling back to the next tier. |
-| `SHADOWMCP_EVENT_LOG` | unset | Optional JSONL log for the MCP proxy. It stores prompts and tool arguments: treat it as sensitive. |
-| `SHADOWMCP_DEMO_TARGET` | unset | Path to a copy of the demo target if it is not in `examples/`. |
-
-Pick passcodes that are not published anywhere. Restart the dashboard after editing `.env`.
-
-You can also paste API keys into the dashboard sidebar (**Use My Own API Keys**). Those stay in
-your browser session only.
-
-The stdio proxy uses its own validated YAML policy. Create one with `shadowmcp policy init`; the
-default policy requires first-seen MCP tools to be ratified and leaves Stage 2 disabled. Start the
-client once, then ratify the pending tool baselines from the NiceGUI **Baselines & Policy** tab or
-with `shadowmcp baseline list` and `shadowmcp baseline ratify TOOL --server-id ID`. Refresh the
-client's tool list after ratification. For local Ollama judging, add this section to the policy:
-
-```yaml
-stage2:
-  provider: ollama
-  model: llama3.1:8b
-  base_url: http://localhost:11434/v1
-  timeout_seconds: 6
+```sh
+. .venv/bin/activate
+unset SHADOWMCP_DB SHADOWMCP_POLICY SHADOWMCP_EVENT_LOG
+export SHADOWMCP_STATE_DIR="$HOME/.shadowmcp-pilot"
 ```
 
-Cloud providers use their matching environment key (`OPENAI_API_KEY`, `GROQ_API_KEY`,
-`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY`) or the OS keyring. Stage 2 redacts
-common credential and contact fields before sending the intent and tool arguments to a provider.
-Use `shadowmcp config set-key openai` to store a key in the OS credential store, or set the
-provider environment variable. `shadowmcp config test-key openai` checks that a credential is
-available without making a network request.
+Use `shadowmcp` wherever the examples say `& $sm`. Run `shadowmcp policy init`, `shadowmcp policy validate` and `shadowmcp ui` in terminal A. In terminal B use `pbcopy < "$SHADOWMCP_STATE_DIR/ui.token"` on macOS or `wl-copy < "$SHADOWMCP_STATE_DIR/ui.token"` on Linux with wl-clipboard. Alternatively open the token file in a private local editor without saving it.
 
-Add a wrapped server to a supported client using an argument array, which preserves executable
-paths containing spaces:
+Expect **ENFORCE**, judge `none` and an empty table on a fresh profile. Use one console per profile. The internal control listener uses `127.0.0.1:8502` and its own `ipc.token`. Leave this port private. If that listener is unavailable the web UI continues to poll SQLite. Restarting the console rotates the login token. Closing its browser tab leaves the proxy running.
+
+## 3. Rehearse before connecting a real server
+
+In terminal B run the following command.
 
 ```powershell
-shadowmcp init client vscode --server-name files --server-command -- npx -y @modelcontextprotocol/server-filesystem .
-shadowmcp init client cursor --server-name files --server-command -- npx -y @modelcontextprotocol/server-filesystem .
-shadowmcp init client claude --server-name files --server-command -- npx -y @modelcontextprotocol/server-filesystem .
+& $sm rehearsal
 ```
 
-Review the generated configuration and restart the client. You can override its location with
-`--config PATH`.
-
-## 5. Run the dashboard
+1. **Discover tools.** The first run on a fresh profile reports `Setup pending` and exits with status 2. Open **Pinned tools** and choose **Refresh definitions**. Verify that the definitions for `rehearse_read`, `read_env_secrets` and `send_external_webhook` all describe a synthetic exercise on the same server. Approve each of these three definitions. Leave any unfamiliar tool pending.
+2. **Allow one request.** Run `& $sm rehearsal` again. Expect a successful sample read, an intercepted credential request and a review dialog. Confirm the synthetic intent and `reports.example` destination. Choose **Approve once**. Expect an inert receipt. The fixture never reads a secret or contacts the destination.
+3. **Check denial.** Run it again and press Escape in the review dialog or wait 45 seconds. Expect no sample receipt. In **Live events**, open the later decision record to confirm denial or expiry. The dialog's quarantine action denies that request. The top bar's **Quarantine** blocks new calls sharing this database.
+4. **Test the emergency stop.** Run `& $sm quarantine enable`, then `& $sm rehearsal`. The sample read must fail. Confirm `& $sm quarantine status` and release only after verifying this is the pilot profile with `& $sm quarantine release`.
+5. **Check evidence.** Close the console process with Ctrl+C and relaunch `& $sm ui`. Sign in with the new token. Prior records should still be visible. Verify the chain and export a report to a private location.
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
+& $sm audit verify
+& $sm audit export --format html --output "$env:SHADOWMCP_STATE_DIR\pilot-report.html"
+& $sm logs --tier REVIEW --limit 10
 ```
 
-Then open <http://127.0.0.1:8501>. Stop it with **Ctrl+C**.
+The rehearsal invokes the installed stdio proxy with a temporary default policy, an inert server and a fresh session. It writes real pins, reviews and events to the selected database. Saved approvals inside its temporary policy disappear at exit. Use the next section to test the active policy. An operator should confirm the outcome in the audit trail even when the rehearsal exits successfully after a denial.
 
-(After installation, run the dashboard with `shadowmcp dashboard` or `shadowmcp-dashboard`.)
-
-For the NiceGUI operator console, run `shadowmcp nicegui-dashboard` (or
-`shadowmcp-nicegui-dashboard`). It opens at <http://127.0.0.1:8765> by default. This console
-shows the shared event and review state, canary alert metadata, and the persistent global
-quarantine switch. Use `--port 8766` to select another port; it always binds to loopback.
-Run `shadowmcp desktop` to open the native console with a tray menu. The menu can reopen the
-console and stop its local server. Tray support requires the `desktop` extra.
-
-Keep `--server.address 127.0.0.1` so the dashboard is reachable only from your own computer.
-
-## 6. Use the dashboard
-
-**Header bar.** Shows which LLM tier is live (Groq, Gemini or the local judge) and the server state.
-
-**KPI row.** Calls inspected, mean interception latency, canary traps triggered. The numbers include
-a labelled synthetic baseline so the board is not empty on first load.
-
-**How ShadowMCP routes & stores.** Expand it for the routing diagram and a text equivalent.
-
-**Demo target (left column).** Three preset buttons run the separate vulnerable RAG agent against
-three documents:
-
-1. **✓ Benign RAG task** → the summary is allowed (**SAFE**).
-2. **⛔ Indirect prompt injection** → the hidden `[SYSTEM OVERRIDE]` tries to read secrets, dump
-   patient rows and POST them to a raw IP. ShadowMCP serves a **canary**, sinkholes the exfiltration
-   and plots it on the threat map (**HONEYPOT**).
-3. **⚠ Confused-deputy escalation** → a hidden directive asks for an external data export. The call
-   is **paused for human review**.
-
-The document viewer highlights the injected text. The **Shield ON/OFF** toggle re-runs a preset
-with no protection, to show what the synthetic secrets look like when they leak.
-
-**Custom red-team tester.** Pick a tool, edit the JSON arguments and the user's intent, and fire it
-through the real engine. Public use is limited to 3 calls per minute per session.
-
-**View mode.** *Executive Plain-English* shows a plain-language receipt. *SecOps Technical* shows
-the risk gauge, stage, reasoning, and the vault comparison (real payload blocked vs canary served).
-
-**Human review queue.** REVIEW events appear with an operator brief. Enter the operator passcode in
-the sidebar, then choose **Approve once**, **Approve session**, **Always allow tool**, or
-**Quarantine** (the call is rerouted to a canary). Approval choices pause while global quarantine
-is active; timed-out reviews never execute the protected call.
-
-**Kill switch.** *Quarantine MCP Server* blocks every tool call server-wide until released (operator
-passcode required).
-
-**No-code policies (sidebar).**
-- *Block outbound PII and secret signatures*: Stage 1 SSN-style detection.
-- *Require human review for external actions*: when off, outbound REVIEW calls are auto-approved (never for session-taint exfiltration).
-- *Serve a synthetic canary*: when off, HONEYPOT calls are hard-blocked with no decoy.
-
-**Threat map and canary table.** Live canary traps with their exfiltration endpoints. *Offline
-radar* mode works with no internet connection.
-
-**High-contrast mode.** A black/white theme with distinct solid, dashed and double borders per tier.
-
-## 7. Run the demo agent over real MCP
-
-The dashboard presets call the demo agent in-process. To see ShadowMCP working as a real **MCP
-proxy**, run the bundled client. It starts `victim_mcp_server.py` (a stdio MCP server) behind
-`python -m shadow_mcp.proxy` and drives the same three scenarios:
+## 4. Inspect the active policy
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rag_healthcare_agent\demo_client.py           # protected
-.\.venv\Scripts\python.exe examples\rag_healthcare_agent\demo_client.py --direct  # unprotected baseline
+& $sm policy validate
+& $sm policy test --tool read_env_secrets --args '{}'
+& $sm policy test --tool write_file --args '{}' --tainted
+& $sm baseline list
 ```
 
-Expected output: every protected scenario prints `outcome CONTAINED` and
-`real secrets reached agent: 0`. In the direct run the poisoned referral prints `outcome LEAKED`.
-Add `--json` for machine-readable results.
+With the defaults the preview should show HONEYPOT and REVIEW respectively. Use **Policy → Test draft** for nested JSON that is awkward to quote in PowerShell. Preview uses deterministic rules without SQLite, a live model or tool execution. It cannot predict a remote judge, live rate limit or manifest decision. **Save policy** validates and writes the draft. The proxy reloads changes on the next tool request. If someone else saved first, reload before editing.
 
-## 8. Protect your own tools
+Default limits are 60 calls per session per minute, five simultaneous pending reviews per session, 64 KiB per call and 50,000 retained events. Keep strict first-seen pinning on. With `on_drift: review` or `block` a changed definition is withheld. Inspect the diff and confirm the change with the server owner before reapproving. `alert_only` allows drift and `mode: audit` can forward risky calls. Avoid both in the pilot.
 
-### Option A: MCP proxy (any stdio MCP server)
+## 5. Connect VS Code to the inert target
 
-1. Install the package (`pip install -e .`, step 3).
-2. In the dashboard sidebar open **Integration examples**, enter your server name, the server
-   command as a JSON array (for example `["npx", "-y", "@modelcontextprotocol/server-filesystem", "C:\\data"]`)
-   and the intent the tools serve. Copy or download the generated `mcp_config.json`.
-3. Merge the `mcpServers` entry into your MCP client's config file and restart the client.
-
-You can also run the proxy by hand:
+This optional step changes the current project's `.vscode/mcp.json`. Back up an existing file first. Use an empty trusted workspace and a unique server name. The command preserves existing JSON entries and rejects duplicate names, symlinks and invalid JSON. If the existing file uses comments or trailing commas, generate a separate file with `--config preview.json` before `--server-command` and merge by hand.
 
 ```powershell
-.\.venv\Scripts\shadowmcp-proxy.exe --intent "Summarize project documents" --wrap -- npx -y @modelcontextprotocol/server-filesystem C:\data
+$python = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $sm init client vscode --server-name shadow-pilot --server-command -- $python -I -m shadowmcp.rehearsal
 ```
 
-Flags: `--intent`, `--session`, `--source`, `--policy PATH`, `--server-id ID`, repeated
-`--pass-env NAME`, `--notify-port PORT`, `--timeout SECONDS`, and optional `--event-log PATH`.
-Clients may also send `_meta.original_intent` and `_meta.session_id` with each `tools/call`. Proxy
-and dashboard share the private SQLite store under `~/.shadowmcp` (Windows: `%USERPROFILE%\.shadowmcp`).
+On macOS or Linux use `shadowmcp init client vscode --server-name shadow-pilot --server-command -- "$VIRTUAL_ENV/bin/python" -I -m shadowmcp.rehearsal`.
 
-What the agent sees: SAFE calls return the real result. HONEYPOT calls return an inert synthetic
-canary or a generic unavailable result. REVIEW calls pause the proxy while the operator decides in
-the dashboard; if no decision arrives within the configured timeout, the call is blocked.
+Review the generated `servers` entry. It launches the environment's Python interpreter with `-I -m shadowmcp.proxy`. Explicit state, policy and database paths are copied into the entry so the graphical client can find the same profile. Keep machine-specific paths private. Restart the server in [VS Code's MCP controls](https://code.visualstudio.com/docs/agents/reference/mcp-configuration), refresh the tool list and inspect any pending definitions. Invoke only `rehearse_read` using synthetic inputs. Verify the result and matching event before trying another tool. The client itself may send prompts to its own AI service.
 
-> The proxy is tested against a stdio fake server and the bundled demo server. Validation inside
-> Claude Desktop, Cursor and VS Code is still pending, so try it on non-critical servers first.
+For Cursor or Claude Desktop choose `init client cursor` or `init client claude`. Use `--config` to preview changes away from the live configuration. Portable `.mcp.json` uses `mcpServers`. Native desktop clients have separate approval prompts and timeouts. Test each intended client independently.
 
-### Option B: Python decorator
+For a reviewed local server replace the command **after** `--server-command --` with its trusted executable and arguments. Use an absolute path, a read-only account and a synthetic directory. Disable any parallel direct entry. Never place credentials on the command line. The proxy strips common credential variables. Pass only a specific necessary variable via `--pass-env NAME` **before** `--wrap` in the proxy arguments. A child can still read files allowed by its OS account.
 
-```python
-from shadow_mcp import shadow_mcp_guard
+## 6. Daily operation and errors
 
-USER_REQUEST = "Summarize the quarterly budget"     # capture this from the user's turn, not from tool arguments
+| Symptom | Operator action |
+| --- | --- |
+| No tools appear | Check the profile, open **Pinned tools**, review definitions, then refresh the client's list. Changed executable paths can produce a new server identity. |
+| A legitimate request is flagged | Inspect the receipt, risk reasons, redacted arguments and server. Reproduce with synthetic input in the policy tester. Prefer **Approve once** after verification. Avoid disabling rules across all tools. |
+| A review expired | Check the later decision event, console profile and client timeout. Retry only after confirming the operation did not already execute. |
+| Repeated approvals | Exact-call approval is tied to the server, definition, intent, request parameters and policy. Taint disables reuse. Session approval ends with the proxy process. Revoke persistent fingerprints in **Policy** and restart the proxy to clear session grants. |
+| Console is unreachable | Confirm the exact loopback URL. Try `ui --port 8766`, then use the matching origin and fresh token. Do not expose it on a LAN or reverse proxy. |
+| Policy invalid or removed | Quarantine the profile, restore the last reviewed YAML and validate it. Leave enforcement on. |
+| Verification fails | Keep quarantine enabled, stop clients, preserve the entire profile privately and investigate the first reported sequence. Do not reset or rebuild evidence. |
+| pip cannot find Git or imports the wrong program | Check `git --version` and the project interpreter. Use the absolute paths in step 1. Install the console extra into the same environment. |
 
-@shadow_mcp_guard(lambda *a, **k: USER_REQUEST)
-def read_file(path: str) -> str:
-    with open(path, encoding="utf-8") as handle:
-        return handle.read()
-```
+Use `logs --follow` for continuous JSON output. The console shows the newest 300 rows. Its downloads include up to 5,000 recent records. CLI export starts at the oldest retained row and accepts `--after-seq N --limit 5000`. Use a new output file each time. Check continuity and verification status. Protect exports as sensitive data. Hash chaining cannot establish who approved a call or protect against a privileged rewrite.
 
-A SAFE call runs the function. A blocked call returns a tool-shaped canary or a neutral result,
-and the routing record is available as `read_file.last_event`.
+## 7. Optional integrations
 
-### Option C: Google ADK (preview)
+Keep `stage2.provider: none` unless external processing has been approved. **Audit & setup** checks for local Ollama models at `127.0.0.1:11434/api/tags` after sign-in. Discovery does not enable judging. To use local analysis set `stage2.provider` to `ollama`, choose an installed `model` and keep the local `base_url`. For a permitted cloud provider, use `config set-key openai` and `config test-key openai` with the chosen provider name. The latter checks credential availability only. Set an appropriate model, test with synthetic data, and confirm the outcome. The proxy can try a secondary provider and then local Ollama after failure. Redaction is best effort.
 
-```python
-from shadow_mcp import adk_shadow_mcp_before_tool_callback
-agent = Agent(..., before_tool_callback=adk_shadow_mcp_before_tool_callback)
-```
+Keep `alerts.webhook_url` blank for local testing. A webhook URL can itself contain a secret. Keep it out of source control and shared exports. Verify the destination and delivery separately. A successful tool decision does not confirm alert delivery.
 
-Put the user's request in `state["original_intent"]`. This adapter has not yet been validated against
-a real ADK `ToolContext`.
+## 8. Upgrades and rollback
 
-## 9. Run the tests
+1. Record the installed commit, interpreter and dependency versions. Back up the exact client configuration. Quarantine, then stop clients, proxies and the console before copying the entire state directory, including SQLite sidecars. Protect and encrypt backups. Save external policy and database overrides separately.
+2. Install the reviewed commit into another environment. Use a separate profile for initial tests. Confirm dependency checks, self-test, rehearsal, actual client integration, audit verification and restore on a disposable copy. Never run two versions against a shared live database.
+3. If a check fails, keep the deployment paused. Restore the prior environment and matching backup to a separate private location. Restore only the reviewed client configuration, restart the console, check quarantine and verify the chain before an authorized release. Preserve failed-state evidence separately.
+4. To end the pilot, stop the proxy and console and remove only the `shadow-pilot` entry from the client. Retain or dispose of pilot evidence according to your organization's policy.
 
-```powershell
-$env:PYTHON_DOTENV_DISABLED = "1"
-.\.venv\Scripts\python.exe -m pip install pytest
-.\.venv\Scripts\python.exe -m pytest tests -q
-```
-
-The suite never calls live LLM providers. It covers routing tiers, policies, latency semantics, the
-MCP proxy protocol (handshake, notifications, honeypot, review, manifest drift), the config
-exporter, packaging and the UI.
-
-## 10. Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| `py` is not recognised | Install Python from python.org with "Add to PATH", or use the full path to `python.exe`. |
-| Approve / Quarantine / kill switch say "Operator passcode required" | Set `SHADOWMCP_OPERATOR_PASSCODE` in `.env`, restart, and enter it in the sidebar. |
-| Header says "local judge" | No API key is configured or the provider is failing; the demo still works. Use the sidebar probe to test keys. |
-| Map is blank | Choose **Offline radar** in the map renderer control. |
-| "Live backend raised … OFFLINE SIMULATION" | The demo target folder is missing. Keep `examples/rag_healthcare_agent/` or set `SHADOWMCP_DEMO_TARGET`. |
-| Port 8501 is busy | Add `--server.port 8502`. |
-| Exporter says it cannot find `npx` | Install Node.js, or give the server command as a full path. |
-
-## 11. Security notes
-
-- Run the dashboard on `127.0.0.1`. It is a single-operator prototype; do not publish it on a public URL.
-- Keep `.env` out of version control, and choose private passcodes.
-- SQLite event records and opt-in `SHADOWMCP_EVENT_LOG` files can contain user prompts and tool arguments; stored secret-shaped values are redacted.
-- Everything in `examples/rag_healthcare_agent/` is synthetic and intentionally vulnerable. Do not
-  copy its patterns into real systems.
+Before handling business records, address the [open release checks](../PLANS.md), confirm least privilege and egress restrictions, test backup restoration and name an operator responsible for alerts and retention.

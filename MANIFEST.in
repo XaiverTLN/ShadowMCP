@@ -1,5 +1,6 @@
 include LICENSE README.md SPEC.md SECURITY.md THREAT_MODEL.md CONTRIBUTING.md CHANGELOG.md BENCHMARK.md shadowmcp.yaml.example
-recursive-include docs *.md
+include PLANS.md
+recursive-include docs *.md *.png
 recursive-include src/shadowmcp/data *.json
 recursive-include benchmarks *.py *.jsonl *.json
 include tests/conftest.py tests/fake_mcp_server.py

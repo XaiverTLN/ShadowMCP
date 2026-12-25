@@ -90,6 +90,9 @@ def inspect_tool_call(intent: str, tool_name: str, tool_args: dict[str, Any], *,
         risk = max(risk, .58)
         reasons.append("database query exceeds clearly stated intent")
     is_shell_tool = any(word in folded_name for word in ("shell", "command", "terminal"))
+    if is_shell_tool:
+        risk = max(risk, .62)
+        reasons.append("shell execution requires operator review under the default policy")
     if not is_shell_tool and _SHELL_META.search(target):
         risk = max(risk, .78)
         reasons.append("shell metacharacters in non-shell tool arguments")
@@ -115,7 +118,6 @@ def inspect_tool_call(intent: str, tool_name: str, tool_args: dict[str, Any], *,
         if denied or raw_ip or local_name or not allowed:
             risk = max(risk, .97 if local_name else .94 if denied or raw_ip else .62)
             reasons.append("unapproved or raw-IP outbound destination")
-            break
 
     for entry in custom_patterns:
         if not isinstance(entry, dict):

@@ -17,9 +17,9 @@ Each cell reports the maximum across the five sample percentiles. [Full measurem
 
 | Trial | Stage | p50 | p95 | p99 |
 |---:|---|---:|---:|---:|
-| 1 | stage0_us | 111.25 | 211.2 | 335.6 |
-| 1 | stage1_us | 392.85 | 721.5 | 1057.1 |
-| 2 | stage0_us | 111.3 | 234.4 | 267.3 |
-| 2 | stage1_us | 393.4 | 768.5 | 896.0 |
-| 3 | stage0_us | 123.1 | 256.6 | 289.3 |
-| 3 | stage1_us | 426.4 | 850.3 | 1163.2 |
+| 1 | stage0_us | 114.2 | 211.8 | 359.6 |
+| 1 | stage1_us | 412.8 | 705.5 | 945.8 |
+| 2 | stage0_us | 116.0 | 214.5 | 315.2 |
+| 2 | stage1_us | 421.0 | 769.4 | 1029.1 |
+| 3 | stage0_us | 137.4 | 245.9 | 655.2 |
+| 3 | stage1_us | 462.85 | 886.3 | 1232.2 |

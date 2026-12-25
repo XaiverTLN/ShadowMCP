@@ -4,6 +4,8 @@ ShadowMCP changes should keep the original public facade and MCP stdio protocol 
 
 ## Local setup
 
+Use an isolated development environment. The all-extras audit is a release gate. See [current advisories](SECURITY.md) before installing optional integrations.
+
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -20,7 +22,8 @@ python -m pytest tests -q
 ruff check src tests
 mypy src
 bandit -q -r src
-pip-audit --progress-spinner off
+pip-audit --skip-editable --progress-spinner off
+python benchmarks/run_benchmark.py
 python -m build
 ```
 

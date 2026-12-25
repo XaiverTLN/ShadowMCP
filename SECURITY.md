@@ -1,5 +1,13 @@
 # Security policy
 
+## Defensive use only
+
+Use this software on systems you administer or have explicit permission to test. The supported pilot is one local operator with a synthetic stdio server. Exposing the dashboard, IPC port or SQLite directory to a network is outside that boundary.
+
+## Dependency advisory for 1.0.1
+
+The full optional dependency audit reported Pillow 13.0.0 under [GHSA-rr9w-vmjp-9cg9](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9), with no fixed version returned at the time of testing. The Streamlit and tray extras pull in Pillow. This is a dependency finding. Exploitability through ShadowMCP was not established. Keep those extras out of the pilot. Install only the core or `[console]` into a fresh environment. Recheck the resolved dependency tree on the intended platform. The all-extras audit remains a release gate.
+
 ## Scope
 
 ShadowMCP is a local MCP tool-call firewall. Its security boundary is the stdio proxy and the
@@ -17,6 +25,8 @@ the affected version, a minimal reproduction with synthetic inputs, the expected
 observed behavior. For a report that should not be public, use the repository host's private
 vulnerability reporting feature when available.
 
+If you suspect a live incident, enable quarantine, stop connected clients and preserve the complete profile after shutdown. Rotate potentially exposed credentials with their issuer. Do not upload a database, token file, unredacted policy, webhook address, prompt archive or patient information as a reproducer. Where available, use [GitHub private reporting](https://github.com/XaiverTLN/ShadowMCP/security/advisories/new). If unavailable, request a private contact channel without posting sensitive details.
+
 ## Security controls
 
 - Stage 0 bounds nested payload inspection and creates NFKC, URL-decoded, path, Base64, hex, and IP
@@ -32,6 +42,7 @@ vulnerability reporting feature when available.
   dashboard through the local SQLite file.
 - The proxy starts children without ShadowMCP variables or common credential variables unless
   explicitly named with `--pass-env`.
+- The web console authenticates before rendering operator state, checks WebSocket origins and rotates its sign-in token on launch. Only the local OS account should have access to the profile.
 - Local notification requests bind to IPv4 loopback, check Host and Origin, and require a fresh
   bearer token. Remote alert webhooks require HTTPS, reject non-public DNS answers, disable
   redirects, and send redacted metadata only.

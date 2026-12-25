@@ -1,69 +1,32 @@
-# ShadowMCP v1.0 architecture
+# ShadowMCP architecture
 
-This document describes the existing ShadowMCP program after its in-place upgrade. The synthetic
-healthcare target remains in `examples/rag_healthcare_agent/`.
-
-## Call path
+The local pilot uses the installed `shadowmcp.proxy` module as a stdio child of the MCP client. It starts the operator-selected server with a separate argument vector and a filtered environment. stdout carries JSON-RPC only. The console, CLI and proxy coordinate through one private SQLite database.
 
 ```text
-MCP client
-  -> stdio proxy
-  -> complete tools/list scan, pin and drift check
-  -> Stage 0 bounded normalization
-  -> Stage 1 deterministic rules, taint and rate limits
-  -> optional Stage 2 intent judge (raise-only)
-  -> SAFE: forward | REVIEW: await local operator | HONEYPOT: withhold real call
-  -> output scan and persistent taint update
+MCP client → stdio proxy → inspect tools/list and tools/call → approved server
+                 │                            ↑
+                 ├─ pending review → SQLite ← operator console
+                 ├─ retained events → CLI / console / export
+                 └─ optional redacted judge or alert delivery
 ```
 
-The Python and ADK adapters retain the original facade. `InterceptedEvent` keeps its canonical
-17 fields; package internals add storage and risk controls without changing that event shape.
+## Enforcement path
 
-## Persistent state
+1. `proxy.py` reads bounded frames and fetches the tool list, following pagination with limits on pages, tools and bytes. `pinning.py` checks canonical definitions individually and scans combined descriptions. Default server identity is a hash of the launch arguments. The server executable is outside this integrity check.
+2. `normalizer.py` builds bounded representations of untrusted strings. `rules.py` applies deterministic checks. `engine.py` enforces quarantine, call rate, inspection limits and risk thresholds. It records a 17-field event. Very large or malformed frames may be rejected before an event exists.
+3. `judge.py` optionally checks a redacted call against intent. The deterministic score is a floor. Cache entries depend on policy, intent, name, arguments and session taint. Network requests use `network.py`. No remote provider is enabled by default.
+4. Under enforcement, eligible calls proceed. Ambiguous calls wait on a database review until decision or deadline. The proxy rechecks the definition and policy after approval. An expired, changed or quarantined request fails closed. High-risk calls normally receive synthetic content from `canary.py`. Audit mode deliberately skips risk-based enforcement.
+5. Tool output is checked before delivery and may taint the session. Unknown protocol methods and independent server activity fall outside the tool-call filter. The proxy cannot undo a server action.
+6. `nicegui_dashboard.py` consumes new SQLite rows by sequence. `console_auth.py` gates HTTP and WebSocket access. `notifier.py` provides a local wake-up channel and optional metadata alerts. A lost notification does not approve a request. The proxy continues enforcing while the console is closed.
 
-The default local directory is `~/.shadowmcp` (`%USERPROFILE%\\.shadowmcp` on Windows). Set
-`SHADOWMCP_STATE_DIR` to move the state directory or `SHADOWMCP_DB` to select the database file.
-`SHADOWMCP_HOME` remains available to point the separate demo launcher at this checkout.
+## State and credentials
 
-The SQLite database contains six tables: `events`, `pending_reviews`, `verdict_cache`,
-`pinned_tools`, `runtime_flags`, and `audit_checkpoints`. Event rows are append-only. Hash-chain
-verification is available with `shadowmcp audit verify`; exports contain the redacted event payload
-with `shadowmcp audit export`.
+The default profile is `~/.shadowmcp`. Set `SHADOWMCP_STATE_DIR` to a dedicated directory. Legacy `SHADOWMCP_HOME` is a fallback. Explicit `SHADOWMCP_DB` and `SHADOWMCP_POLICY` override individual paths. Keep the console, client and CLI on the same profile. Use a local filesystem and restrict it to the operator.
 
-## Policy and credentials
+SQLite stores `events`, `pending_reviews`, `verdict_cache`, `pinned_tools`, `runtime_flags`, `audit_checkpoints` and `schema_version`. Writes use immediate transactions with WAL. The retained event chain links the prior digest, event ID, time and serialized payload. Verification checks sequence continuity against the prune checkpoint and high-water mark, plus selected indexed fields. Other tables and every metadata column are not covered. A separate review-decision event records whether forwarding was authorized. It cannot establish successful execution by the server.
 
-Policy is YAML loaded with `yaml.safe_load` and Pydantic validation. Initialize and inspect a file:
+The YAML file stores policy and exact-call fingerprints. API keys come from the environment or OS keyring. Checkout `.env` loading requires an explicit `SHADOWMCP_LOAD_DOTENV=1` for legacy demos. Webhook URLs can contain secrets. The web session and IPC bearer use different random tokens. Neither should be shared with the child.
 
-```shell
-shadowmcp policy init
-shadowmcp policy validate
-```
+## Compatibility surfaces
 
-Provider credentials are resolved from environment variables first and the operating-system
-keyring second. They are not written to the policy file. The wrapped MCP child receives no
-`SHADOWMCP_*` variables or common credential variables unless an operator passes a specific name
-with `--pass-env NAME`.
-
-## Operator commands
-
-```text
-shadowmcp proxy ... --wrap -- COMMAND [ARGS...]
-shadowmcp dashboard
-shadowmcp nicegui-dashboard
-shadowmcp policy init|validate
-shadowmcp audit verify|export
-shadowmcp pins list|approve
-shadowmcp quarantine status|enable|release
-shadowmcp self-test
-shadowmcp benchmark --iterations 5000
-```
-
-The Streamlit dashboard remains the full SOC demo UI. The NiceGUI operator console is a compact
-companion for live events, pending reviews, canary metadata, and the persistent quarantine switch.
-Both interfaces read the same SQLite state. Persistent review resolution updates SQLite so a
-waiting stdio proxy can continue only after an explicit approval; timeout or quarantine does not
-forward the call.
-
-The benchmark uses bounded synthetic samples and reports Stage 0 and Stage 1 median and p95
-latency. It is for release comparison only; do not tune detection rules against the existing
-samples as if they were an attack holdout corpus.
+`shadow_mcp` re-exports the original facade and adapters. The Streamlit demo has its own simulation controls, legacy LLM router and operator passcode. The intentionally vulnerable healthcare example is under `examples/rag_healthcare_agent/`. The packaged `rehearsal` command instead uses a fixed inert MCP fixture and a temporary default policy. Use the [setup guide](SETUP_GUIDE.md) to exercise the stdio boundary. See [limitations](../THREAT_MODEL.md) before connecting other servers.

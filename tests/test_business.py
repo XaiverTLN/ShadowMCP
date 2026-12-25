@@ -206,3 +206,26 @@ def test_ollama_detection_is_bounded_and_does_not_follow_redirects(monkeypatch):
 
     monkeypatch.setattr(httpx, "Client", lambda **kw: make_client(transport=httpx.MockTransport(redirect), **kw))
     assert local_models() == []
+
+
+def test_all_destinations_are_checked_and_shell_requires_review():
+    assert .41 <= inspect_tool_call("Build report", "run_command", {"command": "date"})["risk_score"] < .76
+    for urls in (["https://example.org", "https://127.0.0.1"], ["https://127.0.0.1", "https://example.org"]):
+        assert inspect_tool_call("Check reports", "send_email", {"destinations": urls})["risk_score"] >= .76
+
+
+def test_credential_field_variants_redacted_across_sinks(tmp_path, monkeypatch):
+    from shadowmcp.judge import redact_payload
+    from shadowmcp.llm_client import redact_sensitive_values
+
+    args = {name: "sensitive-sample" for name in (
+        "x-api-key", "accessKey", "Cookie", "passWd", "privateKey", "card_number", "signature", "ssn")}
+    for redact in (redact_payload, redact_sensitive_values):
+        assert "sensitive-sample" not in str(redact(args))
+    with closing(SQLiteStore(tmp_path / "state.db")) as store:
+        store.append_event({"event_id": "redaction", "tool_args": args})
+        assert "sensitive-sample" not in str(store.get_event("redaction"))
+        monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+        with pytest.raises(RuntimeError):
+            store.clear_for_tests()
+        assert store.get_event("redaction")

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1 - local business pilot
+
+- Added the smaller NiceGUI `console` extra, token sign-in, live event inspector, policy draft testing, pin comparison, approval countdown, emergency stop and audit downloads.
+- Added a packaged, synthetic `shadowmcp rehearsal` exercise and strengthened the offline self-test. Improved VS Code setup, client configuration isolation and headless logs.
+- Limited remembered approvals to an exact request context. Recheck pins, policy, taint and quarantine before forwarding. Ignore untrusted intent metadata by default.
+- Hardened local IPC, outbound connections, shell review, credential redaction, stage limits, child environments, schema handling, audit retention and SQLite locking on POSIX.
+- Updated tests, dependency checks, packaging and publication workflows. Preserved the original facade and separate demo. Checkout dotenv loading is now opt-in.
+- Rewrote the [operator guide](docs/SETUP_GUIDE.md). See [release gates](PLANS.md) and the [optional dependency advisory](SECURITY.md) before enabling extras.
+
 ## 1.0.0 — PDF specification upgrade
 
 - Moved the existing implementation to an installable `src/shadowmcp` package while retaining the legacy `shadow_mcp` import facade.

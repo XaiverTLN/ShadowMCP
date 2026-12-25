@@ -14,11 +14,11 @@ import inspect
 import json
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
 import time
-import uuid
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -980,7 +980,7 @@ _DEFAULTS: dict[str, Any] = {
 for _key, _value in _DEFAULTS.items():
     st.session_state.setdefault(_key, _value)
 st.session_state.setdefault("visible_event_ids", set())
-st.session_state.setdefault("session_id", f"sess_{uuid.uuid4().hex[:12]}")
+st.session_state.setdefault("session_id", f"sess_{secrets.token_urlsafe(16)}")
 
 
 # ---------------------------------------------------------------------------
