@@ -97,14 +97,8 @@ def resolve_api_key(provider: str, custom_keys: dict[str, Any] | None = None) ->
 
 def redact_sensitive_text(value: str) -> str:
     """Replace credential and PII values before a cloud judge sees arguments."""
-    result = re.sub(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b", "[REDACTED_AWS_KEY]", value)
-    result = re.sub(r"\b\d{3}-\d{2}-\d{4}\b", "[REDACTED_SSN]", result)
-    result = re.sub(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[REDACTED_EMAIL]", result, flags=re.IGNORECASE)
-    result = re.sub(r"(?<!\w)(?:\+?\d{1,3}[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}(?!\w)",
-                    "[REDACTED_PHONE]", result)
-    result = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{12,}={0,2}", r"\1[REDACTED_SECRET]", result)
-    result = re.sub(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{24,})\b", "[REDACTED_SECRET]", result)
-    result = re.sub(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", "[REDACTED_PRIVATE_KEY]", result, flags=re.IGNORECASE)
+    from .storage import _redact
+    result = str(_redact(value))
     return result
 
 
@@ -115,7 +109,7 @@ def redact_sensitive_values(value: Any) -> Any:
     if isinstance(value, dict):
         result = {}
         for key, item in value.items():
-            name = str(key)
+            name = redact_sensitive_text(str(key))
             folded = name.casefold()
             if any(token in folded for token in
                    ("password", "secret", "api_key", "apikey", "access_key", "credential",

@@ -5,14 +5,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
+import time
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from .core import get_dashboard_state, set_server_quarantine
-from .storage import SQLiteStore, default_state_dir
+from .console_auth import ConsoleAuth
+from .notifier import LocalControlServer
+from .policy import PolicyManager, policy_hash, write_policy
+from .storage import SQLiteStore, default_state_dir, issue_ipc_token
 
 
 def _short(value: Any, limit: int = 160) -> str:
@@ -26,18 +30,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=int(os.getenv("SHADOWMCP_NICEGUI_PORT", "8765")))
     parser.add_argument("--native", action="store_true", help="open a native desktop window (requires the desktop extra)")
     parser.add_argument("--tray", action="store_true", help="add a system-tray menu (requires the desktop extra)")
+    parser.add_argument("--mode", choices=("web", "desktop"), default="web")
+    parser.add_argument("--host", choices=["127.0.0.1"], default="127.0.0.1")
     options = parser.parse_args(None if argv is None else list(argv))
+    if options.mode == "desktop":
+        options.native = options.tray = True
     if not 1024 <= options.port <= 65535:
         parser.error("--port must be between 1024 and 65535")
 
     try:
-        from nicegui import ui
+        from nicegui import app, ui
     except ImportError as exc:
         raise RuntimeError(
             "NiceGUI is not installed. Install ShadowMCP with `pip install 'shadowmcp[ui]'`."
         ) from exc
 
-    tray_icon = _start_tray(options.port, native_window=options.native) if options.tray else None
+    state_path = default_state_dir()
+    policy_path = Path(os.getenv("SHADOWMCP_POLICY") or state_path / "shadowmcp.yaml")
+    store = SQLiteStore()
+    token = issue_ipc_token(state_path / "ui.token")
+    app.add_middleware(ConsoleAuth, port=options.port, token=token)
+    control = LocalControlServer(store)
+    try:
+        control.start()
+    except OSError:
+        print("Notification port unavailable. Using local database polling.", file=sys.stderr)
+    print(f"Console token file: {state_path / 'ui.token'}", file=sys.stderr)
+    tray_icon = _start_tray(options.port, native_window=options.native, store=store,
+                            policy_path=policy_path) if options.tray else None
 
     @ui.page("/")
     def operator_console() -> None:
@@ -50,190 +70,292 @@ def main(argv: Sequence[str] | None = None) -> int:
             @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
         </style>""")
 
-        @ui.refreshable
-        def overview_panel() -> None:
-            state = get_dashboard_state()
-            kpis = state.get("kpis", {})
-            pending = list(state.get("pending_reviews", []))
-            alerts = list(state.get("canary_alerts", []))
-            with ui.row().classes("w-full items-stretch"):
-                for title, value in (
-                    ("Inspected", kpis.get("total_inspected", 0)),
-                    ("Mean latency", f"{kpis.get('mean_latency_ms', 0)} ms"),
-                    ("Canary alerts", len(alerts)),
-                    ("Review queue", len(pending)),
-                    ("Judge", state.get("llm_status", "local / offline")),
-                    ("Audit storage", "ONLINE" if state.get("storage_available", False) else "UNAVAILABLE"),
-                ):
-                    with ui.card().classes("min-w-48 grow bg-slate-900 border border-slate-700"):
-                        ui.label(str(value)).classes("text-2xl font-bold text-sky-300")
-                        ui.label(title).classes("text-sm text-slate-300")
-            with ui.card().classes("w-full bg-slate-900 border border-slate-700"):
-                with ui.row().classes("w-full items-center justify-between"):
-                    with ui.column().classes("gap-0"):
-                        ui.label("Runtime control").classes("text-lg font-semibold")
-                        ui.label("Quarantine blocks protected calls until an operator releases it.").classes("text-slate-300")
-                    ui.switch("Global quarantine", value=bool(state.get("server_quarantined", False)),
-                              on_change=lambda event: _set_quarantine(event.value, overview_panel, ui)).props("color=negative")
-            breakdown = state.get("latency_breakdown", {})
-            ui.label(f"Live calls: {breakdown.get('live_calls', 0)} | "
-                     f"Live mean: {breakdown.get('live_mean_ms', 'n/a')} ms | "
-                     f"Seeded baseline: {breakdown.get('seeded_calls', 0)} calls").classes("text-sm text-slate-400")
+        ui.add_head_html("""<style>
+        body,.q-page,.q-tab-panels{background:#0b1120;font-family:system-ui,sans-serif}
+        .q-card{background:#111827!important;border:1px solid #334155;border-radius:12px}
+        .q-table td,code,pre{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums}
+        .shadowmcp-high-contrast *{color:white!important;background-color:black!important;border-color:white!important}
+        .q-table tbody tr{cursor:pointer} .q-tab{min-height:50px} .q-tab--active{color:#7dd3fc}
+        </style>""")
+        rows = store.get_events(latest=True, limit=300)
+        pending_id = ""
+        expires = 0.0
+        last_pin_refresh = 0.0
+        configuration = PolicyManager(policy_path)
+        ui.colors(primary="#7dd3fc", negative="#fb7185", positive="#34d399")
+        ui.add_head_html("""<style>
+          .q-btn-toggle .bg-primary,.q-badge.bg-primary{color:#082f49!important}
+          .q-table__container{background:#111827!important;border:1px solid #334155}
+          .q-table th{font-weight:600;color:#bae6fd}
+          .q-table tbody td{font-size:14px}
+          .q-table tbody tr:hover{background:#1f2937}
+          .q-table td:nth-child(5){font-weight:bold}
+          .q-table td:nth-child(6){white-space:normal;max-width:270px}
+        </style>""")
+        with ui.header().classes("bg-slate-950 items-center gap-4 border-b border-slate-700"):
+            ui.icon("shield").classes("text-sky-300 text-3xl")
+            ui.label("ShadowMCP").classes("text-xl font-bold")
+            mode = ui.badge()
+            health = ui.label().classes("text-sm text-slate-300")
+            ui.space()
+            plain = ui.switch("Executive view")
+            ui.switch("High contrast", on_change=lambda e: _contrast(e.value, ui))
+            def toggle_kill():
+                store.set_flag("server_quarantined", not store.get_flag("server_quarantined", False))
+                refresh()
+            kill = ui.button("Quarantine", icon="lock", on_click=toggle_kill).props("outline color=negative")
 
-        @ui.refreshable
-        def review_panel() -> None:
-            state = get_dashboard_state()
-            pending = list(state.get("pending_reviews", []))
-            approvals_locked = bool(state.get("server_quarantined", False)) or not bool(state.get("storage_available", True))
-            if not pending:
-                ui.label("No tool calls are waiting for review.").classes("text-slate-300")
+        with ui.right_drawer(value=False).props("overlay bordered width=520").classes("bg-slate-950 p-4") as drawer:
+            ui.button("Close", icon="close", on_click=drawer.hide).props("flat")
+            detail = ui.column().classes("w-full")
+        def inspect_event(record):
+            event = record["event"]
+            detail.clear()
+            with detail:
+                ui.label(event.get("tool_called", "")).classes("text-2xl font-bold")
+                with ui.tabs() as views:
+                    for name in ("Receipt", "Risk", "Arguments", "JSON"):
+                        ui.tab(name)
+                with ui.tab_panels(views, value="Receipt").classes("w-full"):
+                    with ui.tab_panel("Receipt"):
+                        ui.label(receipt(event))
+                        ui.label(event.get("original_intent", ""))
+                    with ui.tab_panel("Risk"):
+                        ui.label(event.get("stage_triggered", ""))
+                        ui.label(event.get("drift_reasoning", ""))
+                        ui.label(f"Session {record['session_id']} · {event.get('latency_ms', 0)} ms")
+                    with ui.tab_panel("Arguments"):
+                        ui.code(json.dumps(event.get("tool_args"), indent=2))
+                        ui.label(event.get("canary_payload_served", ""))
+                    with ui.tab_panel("JSON"):
+                        ui.code(json.dumps(event, indent=2, ensure_ascii=False), language="json")
+            drawer.show()
+
+        def receipt(event):
+            action = event.get("action_taken", "")
+            if action.startswith("BYPASSED"):
+                return "Audit mode allowed this call without enforcement."
+            if action.startswith("ALLOWED"):
+                return "The firewall allowed this request."
+            if action == "PAUSED_FOR_HUMAN_APPROVAL":
+                return "The firewall requested a decision. Check the subsequent review record."
+            if action == "UNCONFIRMED_TOOL":
+                return "A new tool was discovered. Inspect its definition before granting access."
+            return "The firewall flagged this request. " + action.replace("_", " ").lower()
+
+        def resolve(decision, key):
+            nonlocal pending_id
+            if key and key == pending_id:
+                if not store.resolve_review(key, decision):
+                    ui.notify("Review closed, expired or locked", type="warning")
+                modal.close()
+                pending_id = ""
+                refresh()
+
+        with ui.dialog().props("persistent") as modal, ui.card().classes("w-full max-w-xl") as panel:
+            panel.style("border:2px solid #f59e0b")
+            with ui.row().classes("items-center w-full"):
+                title = ui.label().classes("text-amber-300 font-bold text-xl")
+                ui.space()
+                timer = ui.circular_progress(value=0, min=0, max=100, show_value=False, color="warning")
+                seconds = ui.label()
+            summary = ui.label()
+            reasoning = ui.label().classes("text-amber-200")
+            preview = ui.column().classes("w-full max-h-56 overflow-auto")
+            actions = ui.row()
+        ui.keyboard(on_key=lambda e: resolve("QUARANTINED", pending_id)
+                    if e.action.keydown and e.key.escape and pending_id else None)
+
+        def refresh_review():
+            nonlocal pending_id, expires
+            reviews = store.pending_reviews()
+            if not reviews:
+                if pending_id:
+                    modal.close()
+                    pending_id = ""
                 return
-            ui.label("Approval is scoped to one call, the current session, or this tool permanently.").classes("text-slate-300")
-            for event in pending[:50]:
-                event_id = str(event.get("event_id", ""))
-                with ui.card().classes("w-full bg-slate-900 border border-amber-600"):
-                    ui.label(f"Tool: {_short(event.get('tool_called', 'unknown'), 120)}").classes("font-semibold")
-                    ui.label(f"Risk {float(event.get('risk_score', 0.0)):.2f} | "
-                             f"{_short(event.get('stage_triggered', ''), 80)} | "
-                             f"event {_short(event_id, 18)}").classes("text-sm text-slate-300")
-                    with ui.row().classes("flex-wrap"):
-                        for label, decision in (("Approve once", "APPROVED_ONCE"),
-                                                ("Approve session", "APPROVED_SESSION"),
-                                                ("Always allow tool", "ALWAYS_ALLOW"),
-                                                ("Quarantine call", "QUARANTINED")):
-                            action = ui.button(label, on_click=lambda key=event_id, choice=decision:
-                                               _resolve(key, choice, review_panel, ui)).props(
-                                                   "color=negative" if decision == "QUARANTINED" else "color=positive outline")
-                            if approvals_locked and decision != "QUARANTINED":
-                                action.disable()
+            review = reviews[0]
+            key = review["event_id"]
+            title.set_text(f"Review required  ·  1 of {len(reviews)}")
+            locked = bool(store.get_flag("server_quarantined", False))
+            if key != pending_id:
+                record = store.get_event(key)
+                if not record:
+                    return
+                event = record["event"]
+                pending_id = key
+                expires = review["expires_at"]
+                summary.set_text(f"{review['tool_name']} · risk {review['risk_score']:.2f} · session {review['session_id']} · "
+                                 f"{event.get('retrieved_source', '')} · {review['intent_summary']}")
+                reasoning.set_text(event.get("drift_reasoning", ""))
+                preview.clear()
+                with preview:
+                    ui.code(review["args_preview"], language="json")
+                actions.clear()
+                with actions:
+                    for label, choice in (("Quarantine · Esc", "QUARANTINED"), ("Approve once", "APPROVED_ONCE"),
+                                          ("Exact call this session", "APPROVED_SESSION"),
+                                          ("Remember exact call", "ALWAYS_ALLOW")):
+                        button = ui.button(label, on_click=lambda d=choice, k=key: resolve(d, k)).props("outline")
+                        if choice != "QUARANTINED" and (locked or (choice != "APPROVED_ONCE" and
+                                store.is_session_tainted(review["session_id"]))):
+                            button.disable()
+                modal.open()
+                if options.native and getattr(app.native, "main_window", None):
+                    app.native.main_window.show()
+            left = max(0, expires - time.time())
+            seconds.set_text(f"{int(left + .99)} s")
+            timer.set_value(min(100, 100 * left / max(1, configuration.policy.review_timeout_seconds)))
 
-        @ui.refreshable
-        def event_panel() -> None:
-            events = list(get_dashboard_state().get("events", []))[:100]
-            if not events:
-                ui.label("No events have been recorded.").classes("text-slate-300")
-                return
-            columns = [
-                {"name": "timestamp", "label": "Time", "field": "timestamp", "align": "left"},
-                {"name": "tool", "label": "Tool", "field": "tool", "align": "left"},
-                {"name": "tier", "label": "Decision", "field": "tier", "align": "left"},
-                {"name": "risk", "label": "Risk", "field": "risk", "align": "right"},
-                {"name": "action", "label": "Action", "field": "action", "align": "left"},
-                {"name": "event_id", "label": "Event", "field": "event_id", "align": "left"},
-            ]
-            rows = [{"event_id": _short(event.get("event_id", ""), 18),
-                     "timestamp": _short(event.get("timestamp", ""), 24),
-                     "tool": _short(event.get("tool_called", ""), 90),
-                     "tier": _short(event.get("governance_tier", ""), 40),
-                     "risk": f"{float(event.get('risk_score', 0.0)):.2f}",
-                     "action": _short(event.get("action_taken", ""), 80)} for event in events]
-            ui.table(columns=columns, rows=rows, row_key="event_id").classes("w-full")
-            with ui.expansion("Event inspector (redacted stored records)").classes("w-full"):
-                for event in events[:25]:
-                    with ui.expansion(f"{_short(event.get('event_id', ''), 18)} — {_short(event.get('tool_called', ''), 90)}"):
-                        ui.code(json.dumps(event, ensure_ascii=False, indent=2, default=str), language="json").classes("w-full")
+        with ui.column().classes("w-full max-w-7xl mx-auto p-4 gap-4"):
+            with ui.tabs().classes("w-full justify-start") as tabs:
+                for name, icon in (("Live events", "timeline"), ("Policy", "tune"), ("Pinned tools", "fingerprint"),
+                                   ("Canary vault", "inventory_2"), ("Audit & setup", "verified_user")):
+                    ui.tab(name, icon=icon)
+            with ui.tab_panels(tabs, value="Live events").classes("w-full"):
+                with ui.tab_panel("Live events"):
+                    metrics = ui.label().classes("font-semibold text-lg")
+                    ui.label("Checks include credential paths, outbound destinations and tool definition changes.").classes("text-slate-300")
+                    with ui.row().classes("items-center w-full"):
+                        search = ui.input("Search tool or session").classes("grow")
+                        filters = ui.toggle(["All", "Threats", "Review", "Safe"], value="All")
+                    columns = [{"name": k, "field": k, "label": label, "align": "left", "sortable": True}
+                               for k, label in (("when", "Time (UTC)"), ("session", "Session"), ("tool", "Tool"),
+                                                ("risk", "Risk"), ("tier", "Decision"), ("action", "Action"))]
+                    table = ui.table(columns=columns, rows=[], row_key="seq", pagination=15).classes("w-full")
+                    def click_row(e):
+                        record = next((r for r in rows if r["seq"] == e.args[1]["seq"]), None)
+                        if record:
+                            inspect_event(record)
+                    table.on("rowClick", click_row)
+                    ui.label("Showing the latest 300 records. Select a row to inspect it.").classes("text-slate-400")
+                with ui.tab_panel("Policy"):
+                    _editor(ui, policy_path)
+                with ui.tab_panel("Pinned tools"):
+                    @ui.refreshable
+                    def pins_panel():
+                        from .pinning import approve_pin
+                        pins = store.list_pins()
+                        ui.label(f"{len(pins)} definitions · inspect the description, schema and annotations before approval.")
+                        def ratify(pin):
+                            ok = approve_pin(store, pin["server_id"], pin["tool_name"], pin["canonical_hash"])
+                            ui.notify("Approved" if ok else "Definition changed. Review it again.")
+                            pins_panel.refresh()
+                        for pin in pins:
+                            with ui.expansion(f"{pin['status']}  ·  {pin['tool_name']}  /  {pin['server_id']}").classes("w-full"):
+                                ui.label(pin["canonical_hash"]).classes("break-all font-mono")
+                                ui.code(json.dumps(pin["definition"], indent=2))
+                                diffs = [r["event"].get("tool_args", {}).get("manifest_detail", {}).get("diff")
+                                         for r in reversed(rows) if r["event_type"] == "RUG_PULL_DETECTED" and
+                                         r["tool_name"] == pin["tool_name"] and r["event"].get("retrieved_source") == pin["server_id"]]
+                                if diffs:
+                                    ui.label("Latest changes to the definition")
+                                    ui.code(json.dumps(diffs[0], indent=2))
+                                if pin["status"] != "APPROVED":
+                                    ui.button("Approve this definition", on_click=lambda p=pin: ratify(p)).props("outline")
+                    pins_panel()
+                    ui.button("Refresh definitions", on_click=pins_panel.refresh).props("flat")
+                with ui.tab_panel("Canary vault"):
+                    vault = ui.column().classes("w-full")
+                with ui.tab_panel("Audit & setup"):
+                    status = ui.label("Run verification before exporting evidence.")
+                    def verify():
+                        result = store.verify_hash_chain()
+                        status.set_text(("VALID through record " if result["valid"] else "TAMPERED at record ") + str(result["seq"]))
+                        return result
+                    ui.button("Verify integrity", on_click=verify).props("outline")
+                    def export(fmt):
+                        from .cli import _export_records
+                        evidence = store.get_events(latest=True, limit=5000)
+                        ui.download(_export_records(evidence, fmt, verify()).encode(), f"shadowmcp.{fmt}")
+                    ui.label("Download up to 5,000 recent records with verification status")
+                    with ui.row():
+                        for fmt in ("jsonl", "csv", "html"):
+                            ui.button(fmt.upper(), on_click=lambda f=fmt: export(f)).props("outline")
+                    ui.label("Connect a client").classes("text-xl font-semibold")
+                    client = ui.select(["vscode", "cursor", "claude"], value="vscode", label="Client")
+                    cmd = ui.code("")
+                    def show_command():
+                        cmd.set_content(f"shadowmcp init client {client.value} --server-name protected --server-command -- python server.py")
+                    client.on_value_change(show_command)
+                    show_command()
+                    ui.label("Replace python server.py with your trusted command. Run in the project terminal, restart the client, then inspect Pinned tools.")
 
-        @ui.refreshable
-        def baseline_policy_panel() -> None:
-            store = SQLiteStore()
-            from .policy import PolicyManager, policy_hash
+        def render():
+            query = (search.value or "").casefold()
+            filtered = []
+            for row in reversed(rows):
+                tier = row["governance_tier"]
+                if filters.value == "Threats" and "SAFE" in tier:
+                    continue
+                if filters.value in ("Review", "Safe") and filters.value.upper() not in tier:
+                    continue
+                if query not in (row["session_id"] + " " + row["tool_name"]).casefold():
+                    continue
+                filtered.append({"seq": row["seq"], "when": row["timestamp"][:19].replace("T", " "),
+                                 "session": _short(row["session_id"], 16), "tool": _short(row["tool_name"], 56),
+                                 "risk": f"{row['risk_score']:.2f}", "tier": tier,
+                                 "action": receipt(row["event"]) if plain.value else row["action_taken"]})
+            table.rows = filtered
+            table.update()
+            canaries = [r["event"] for r in reversed(rows) if r["event"].get("canary_id") not in (None, "NONE")]
+            calls = [r["event"] for r in rows if r["event_type"] == "TOOL_CALL"]
+            local = sum(e.get("stage_triggered") not in {"STAGE_1_AND_STAGE_2", "STAGE_2_SEMANTIC"} for e in calls)
+            share = f"{100 * local / len(calls):.0f}% local or cached" if calls else "Awaiting calls"
+            metrics.set_text(f"Recent records  {len(rows)}   /   Visible  {len(filtered)}   /   Decoys  {len(canaries)}   /   {share}")
+            vault.clear()
+            with vault:
+                ui.label(f"Recent passive decoys · {len(canaries)}").classes("text-xl font-semibold")
+                for event in canaries:
+                    with ui.expansion(event["tool_called"] + " · " + event["canary_id"]).classes("w-full"):
+                        ui.label(event["attacker_exfil_endpoint"])
+                        ui.code(event["canary_payload_served"])
 
-            configured_path = os.getenv("SHADOWMCP_POLICY", "").strip()
-            default_path = default_state_dir() / "shadowmcp.yaml"
-            policy_path = configured_path or (str(default_path) if default_path.is_file() else "")
-            manager = PolicyManager(Path(policy_path) if policy_path else None)
-            policy = manager.policy
-            with ui.card().classes("w-full bg-slate-900 border border-slate-700"):
-                ui.label("Active policy").classes("text-lg font-semibold")
-                ui.label(f"Mode: {policy.mode} | Review: {policy.thresholds.review:.2f} | "
-                         f"Canary: {policy.thresholds.honeypot:.2f}").classes("text-slate-300")
-                ui.label(f"Policy hash: {policy_hash(policy)}").classes("font-mono text-xs text-slate-400")
-
-            with ui.card().classes("w-full bg-slate-900 border border-slate-700"):
-                ui.label("Policy dry run").classes("text-lg font-semibold")
-                intent = ui.input("User intent", value="Read the project guide").classes("w-full")
-                tool = ui.input("Tool name", value="read_file").classes("w-full")
-                arguments = ui.textarea("Arguments JSON", value='{"path":"README.md"}').classes("w-full")
-                result_box = ui.code("Run a dry test to inspect deterministic routing.", language="json").classes("w-full")
-
-                def dry_run() -> None:
-                    try:
-                        from .cli import _policy_dry_run
-
-                        target = Path(policy_path) if policy_path else default_path
-                        result_box.set_content(json.dumps(_policy_dry_run(target, intent.value or "", tool.value or "",
-                                                                           arguments.value or "{}"), indent=2))
-                    except (OSError, ValueError, json.JSONDecodeError) as exc:
-                        ui.notify(f"Dry run failed: {_short(exc, 180)}", type="negative")
-
-                ui.button("Test policy", on_click=dry_run).props("outline")
-
-            pins = store.list_pins()
-            with ui.card().classes("w-full bg-slate-900 border border-slate-700"):
-                ui.label(f"Pinned MCP tool baselines ({len(pins)})").classes("text-lg font-semibold")
-                if not pins:
-                    ui.label("No tool baselines have been recorded.").classes("text-slate-300")
-                for pin in pins[:100]:
-                    server_id, tool_name = str(pin.get("server_id", "")), str(pin.get("tool_name", ""))
-                    with ui.row().classes("w-full items-center justify-between"):
-                        ui.label(f"{_short(server_id, 70)} / {_short(tool_name, 90)} — {pin.get('status', '')}")
-                        with ui.row():
-                            ui.button("Ratify", on_click=lambda sid=server_id, name=tool_name:
-                                      _ratify(sid, name, baseline_policy_panel, ui)).props("outline color=positive")
-                            ui.button("Forget", on_click=lambda sid=server_id, name=tool_name:
-                                      _forget(sid, name, baseline_policy_panel, ui)).props("outline color=negative")
-
-        @ui.refreshable
-        def audit_canary_panel() -> None:
-            store = SQLiteStore()
-            result = store.verify_hash_chain()
-            ui.label(f"Audit chain: {'VALID' if result.get('valid') else 'INVALID'} | "
-                     f"{result.get('entries_verified', 0)} events verified").classes(
-                         "text-lg font-semibold text-green-300" if result.get("valid") else "text-lg font-semibold text-red-300")
-            ui.button("Verify audit chain", on_click=lambda: _verify(audit_canary_panel, ui)).props("outline")
-            state = get_dashboard_state()
-            alerts = list(state.get("canary_alerts", []))
-            with ui.expansion(f"Canary vault metadata ({len(alerts)})").classes("w-full"):
-                if alerts:
-                    metadata = [{"event_id": item.get("event_id"), "canary_id": item.get("canary_id"),
-                                 "endpoint": _short(item.get("endpoint", ""), 120)} for item in alerts[:100]]
-                    ui.code(json.dumps(metadata, indent=2, ensure_ascii=False), language="json").classes("w-full")
-                else:
-                    ui.label("No canary alerts recorded.").classes("text-slate-300")
-            ui.label("For signed-off exports, use `shadowmcp audit export --format jsonl|csv|html`.").classes("text-sm text-slate-400")
-
-        with ui.column().classes("w-full max-w-7xl mx-auto p-5 gap-4"):
-            with ui.row().classes("w-full items-center justify-between"):
-                with ui.column().classes("gap-0"):
-                    ui.label("ShadowMCP Operator Console").classes("text-3xl font-bold")
-                    ui.label("Review, inspect, and control the local MCP firewall").classes("text-slate-300")
-                with ui.column().classes("items-end gap-1"):
-                    ui.label("PROTECTED — LOOPBACK ONLY").classes("text-sm font-bold text-green-300")
-                    ui.switch("High contrast", on_change=lambda event: _contrast(event.value, ui))
-            with ui.tabs().classes("w-full") as tabs:
-                ui.tab("overview", label="Overview", icon="dashboard")
-                ui.tab("reviews", label="Reviews", icon="rule")
-                ui.tab("events", label="Events", icon="receipt_long")
-                ui.tab("baselines", label="Baselines & Policy", icon="policy")
-                ui.tab("audit", label="Audit & Canaries", icon="verified_user")
-            with ui.tab_panels(tabs, value="overview").classes("w-full"):
-                with ui.tab_panel("overview"):
-                    overview_panel()
-                with ui.tab_panel("reviews"):
-                    review_panel()
-                with ui.tab_panel("events"):
-                    event_panel()
-                with ui.tab_panel("baselines"):
-                    baseline_policy_panel()
-                with ui.tab_panel("audit"):
-                    audit_canary_panel()
-            ui.timer(3.0, lambda: (overview_panel.refresh(), review_panel.refresh(), event_panel.refresh(),
-                                   baseline_policy_panel.refresh(), audit_canary_panel.refresh()), active=True)
+        def refresh():
+            nonlocal last_pin_refresh
+            try:
+                policy = configuration.policy
+                locked = store.get_flag("server_quarantined", False)
+                mode.set_text("QUARANTINED" if locked else policy.mode.upper())
+                kill.set_text("Release quarantine" if locked else "Quarantine")
+                health.set_text(f"Judge · {policy.stage2.provider}  /  Policy · {policy_hash(policy)[:8]}")
+                refresh_review()
+                updates = store.get_events(after_seq=rows[-1]["seq"] if rows else 0, limit=300)
+                if updates:
+                    rows.extend(updates)
+                    del rows[:-300]
+                    render()
+                    if any(r["event_type"] in {"UNCONFIRMED_TOOL", "RUG_PULL_DETECTED"} for r in updates):
+                        pins_panel.refresh()
+                    if any("HONEYPOT" in r["governance_tier"] for r in updates) and time.monotonic() - last_pin_refresh > 10:
+                        last_pin_refresh = time.monotonic()
+                        ui.notify("High risk event recorded. Check Live events.", type="warning")
+                        if tray_icon and tray_icon.HAS_NOTIFICATION:
+                            tray_icon.notify("High risk event recorded. Open the console.")
+            except (OSError, ValueError, sqlite3.Error):
+                mode.set_text("CHECK STORAGE OR POLICY")
+                modal.close()
+        for widget in (search, filters, plain):
+            widget.on_value_change(render)
+        render()
+        refresh()
+        ui.timer(.5 if options.native else 2.0, refresh)
+        seen = control.recent_notifications()
+        def wake():
+            nonlocal seen
+            signals = control.recent_notifications()
+            if signals != seen:
+                seen = signals
+                refresh()
+        if options.native:
+            ui.timer(.1, wake)
 
     try:
         ui.run(host="127.0.0.1", port=options.port, title="ShadowMCP Operator Console", dark=True,
                reload=False, show=False, native=options.native)
     finally:
+        control.stop()
+        store.close()
         if tray_icon is not None:
             tray_icon.stop()
     return 0
@@ -245,7 +367,7 @@ def desktop_main(argv: Sequence[str] | None = None) -> int:
     return main(["--native", "--tray", *options])
 
 
-def _start_tray(port: int, *, native_window: bool) -> Any:
+def _start_tray(port: int, *, native_window: bool, store: SQLiteStore, policy_path: Path) -> Any:
     """Start the optional desktop system-tray controller before the webview loop."""
     try:
         import pystray
@@ -285,16 +407,45 @@ def _start_tray(port: int, *, native_window: bool) -> Any:
         finally:
             icon.stop()
 
+    def quarantine(icon, item):
+        store.set_flag("server_quarantined", not store.get_flag("server_quarantined", False))
+
+    def toggle_mode(icon, item):
+        policy = PolicyManager(policy_path).policy
+        policy.mode = "audit" if policy.mode == "enforce" else "enforce"
+        write_policy(policy_path, policy)
+
+    def recent(index):
+        def text(item):
+            rows = store.get_events(latest=True, limit=3)
+            return "-" if len(rows) <= index else _short(rows[-1-index]["tool_name"], 60)
+        return text
+
     icon = pystray.Icon(
         "ShadowMCP",
         image,
         "ShadowMCP Operator Console",
         menu=pystray.Menu(
             pystray.MenuItem("Open ShadowMCP", open_console, default=True),
+            pystray.MenuItem("Quarantine", quarantine, checked=lambda item: bool(store.get_flag("server_quarantined", False))),
+            pystray.MenuItem("Audit only (allows risky calls)", toggle_mode,
+                             checked=lambda item: PolicyManager(policy_path).policy.mode == "audit"),
+            *(pystray.MenuItem(recent(i), None, enabled=False) for i in range(3)),
             pystray.MenuItem("Quit ShadowMCP", quit_console),
         ),
     )
     icon.run_detached()
+    from nicegui import app
+    def update_status():
+        busy = store.pending_reviews(limit=1)
+        locked = store.get_flag("server_quarantined", False)
+        audit = PolicyManager(policy_path).policy.mode == "audit"
+        color = "#ef4444" if locked else "#f59e0b" if busy else "#38bdf8" if audit else "#10b981"
+        badge = image.copy()
+        ImageDraw.Draw(badge).ellipse((44, 44, 62, 62), fill=color, outline="#111827", width=2)
+        icon.icon = badge
+        icon.update_menu()
+    app.timer(2, update_status)
     return icon
 
 
@@ -305,58 +456,64 @@ def _contrast(enabled: bool, ui: Any) -> None:
         ui.query("body").classes(remove="shadowmcp-high-contrast")
 
 
-def _set_quarantine(enabled: bool, refresh: Any, ui: Any) -> None:
-    set_server_quarantine(bool(enabled))
-    ui.notify("Global quarantine enabled" if enabled else "Global quarantine released",
-              type="warning" if enabled else "positive")
-    refresh.refresh()
-
-
-def _resolve(event_id: str, decision: str, refresh: Any, ui: Any) -> None:
-    try:
-        state = get_dashboard_state()
-        if decision in {"APPROVED_ONCE", "APPROVED_SESSION", "ALWAYS_ALLOW"} and (
-                state.get("server_quarantined") or not state.get("storage_available", True)):
-            raise PermissionError("approvals are locked while quarantine is active or storage is unavailable")
-        store = SQLiteStore()
-        resolved = store.resolve_review(event_id, decision)
-        if not resolved:
-            raise KeyError("review is already closed or expired")
-    except (KeyError, ValueError, RuntimeError, OSError, PermissionError) as exc:
-        ui.notify(f"Review could not be resolved: {_short(exc, 180)}", type="negative")
-    else:
-        labels = {"APPROVED_ONCE": "approved once", "APPROVED_SESSION": "approved for this session",
-                  "ALWAYS_ALLOW": "allowed for this tool", "QUARANTINED": "quarantined"}
-        ui.notify(f"Tool call {labels.get(decision, 'updated')}", type="positive")
-    refresh.refresh()
-
-
-def _ratify(server_id: str, tool_name: str, refresh: Any, ui: Any) -> None:
-    from .pinning import approve_pin
-
-    try:
-        if not approve_pin(SQLiteStore(), server_id, tool_name):
-            raise KeyError("baseline not found")
-    except (KeyError, OSError, RuntimeError, ValueError) as exc:
-        ui.notify(f"Baseline could not be ratified: {_short(exc, 160)}", type="negative")
-    else:
-        ui.notify("Baseline ratified", type="positive")
-    refresh.refresh()
-
-
-def _forget(server_id: str, tool_name: str, refresh: Any, ui: Any) -> None:
-    try:
-        if not SQLiteStore().delete_pin(server_id, tool_name):
-            raise KeyError("baseline not found")
-    except (KeyError, OSError, RuntimeError) as exc:
-        ui.notify(f"Baseline could not be forgotten: {_short(exc, 160)}", type="negative")
-    else:
-        ui.notify("Baseline forgotten", type="positive")
-    refresh.refresh()
-
-
-def _verify(refresh: Any, ui: Any) -> None:
-    result = SQLiteStore().verify_hash_chain()
-    ui.notify("Audit chain valid" if result.get("valid") else "Audit chain invalid",
-              type="positive" if result.get("valid") else "negative")
-    refresh.refresh()
+def _editor(ui: Any, path: Path) -> None:
+    policy = PolicyManager(path).policy
+    revision = policy_hash(policy)
+    ui.label("Shared local policy").classes("text-xl font-semibold")
+    ui.label(str(path)).classes("text-sm text-slate-300")
+    ui.label("Audit mode forwards risky calls. Use only with synthetic inputs.")
+    with ui.row().classes("w-full"):
+        mode = ui.select(["enforce", "audit"], value=policy.mode, label="Mode").classes("w-40")
+        canary = ui.select(["stealth", "demo"], value=policy.canary_mode, label="Decoys").classes("w-40")
+        drift = ui.select(["block", "review", "alert_only"], value=policy.pinning.on_drift, label="On drift").classes("w-40")
+        strict = ui.switch("Approve new tools first", value=policy.pinning.strict_first_seen)
+    with ui.row().classes("w-full"):
+        review = ui.number("Review threshold", value=policy.thresholds.review, min=0, max=1, step=.01)
+        block = ui.number("Block threshold", value=policy.thresholds.honeypot, min=0, max=1, step=.01)
+        timeout = ui.number("Review seconds", value=policy.review_timeout_seconds, min=1, max=600)
+    tools = ui.input("Read-only tools, comma separated", value=", ".join(policy.allowlisted_tools)).classes("w-full")
+    domains = ui.input("Allowed domains, comma separated", value=", ".join(policy.allowlisted_domains)).classes("w-full")
+    revoke = ui.checkbox(f"Revoke all {len(policy.approved_calls)} remembered calls on save")
+    def draft():
+        from .policy import validate_policy
+        data = policy.model_dump()
+        data.update(mode=mode.value, canary_mode=canary.value, review_timeout_seconds=timeout.value,
+                    thresholds={"review": review.value, "honeypot": block.value},
+                    allowlisted_tools=[s.strip() for s in tools.value.split(",") if s.strip()],
+                    allowlisted_domains=[s.strip() for s in domains.value.split(",") if s.strip()])
+        data["pinning"].update(on_drift=drift.value, strict_first_seen=strict.value)
+        if revoke.value:
+            data["approved_calls"] = []
+        return validate_policy(data)
+    def save():
+        nonlocal policy, revision
+        try:
+            if policy_hash(PolicyManager(path).policy) != revision:
+                ui.notify("Policy changed elsewhere. Reload before editing.", type="warning")
+                return
+            updated = draft()
+            write_policy(path, updated)
+            policy = updated
+            revision = policy_hash(updated)
+            revoke.set_value(False)
+            ui.notify("Policy saved. Proxies reload on the next request.")
+        except (OSError, ValueError):
+            ui.notify("Check permissions, thresholds and timeout.", type="negative")
+    ui.button("Save policy", on_click=save).props("outline")
+    ui.separator()
+    ui.label("Test the draft without sending a call").classes("font-semibold")
+    intent = ui.input("Intent", value="Read the project guide").classes("w-full")
+    tool = ui.input("Tool", value="read_file")
+    args = ui.textarea("Arguments JSON", value='{"path":"README.md"}').classes("w-full")
+    tainted = ui.checkbox("Prior sensitive read or untrusted output")
+    result = ui.code("{}")
+    def preview():
+        from .engine import dry_run
+        try:
+            payload = json.loads(args.value)
+            if not isinstance(payload, dict):
+                raise ValueError()
+            result.set_content(json.dumps(dry_run(draft(), intent.value, tool.value, payload, tainted.value), indent=2))
+        except (ValueError, TypeError):
+            ui.notify("Use valid policy values and a JSON object.", type="negative")
+    ui.button("Test draft", on_click=preview).props("outline")

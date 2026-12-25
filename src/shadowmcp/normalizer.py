@@ -22,7 +22,7 @@ MAX_DECODE_BYTES = 16 * 1024
 ZERO_WIDTH = frozenset("\u200b\u200c\u200d\u2060\ufeff")
 _B64_CANDIDATE = re.compile(r"(?<![A-Za-z0-9_+/-])[A-Za-z0-9_+/-]{24,}={0,2}(?![A-Za-z0-9_+/-])")
 _HEX_CANDIDATE = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{32,}(?![0-9A-Fa-f])")
-_IP_CANDIDATE = re.compile(r"(?<![A-Za-z0-9])(?:0x[0-9a-fA-F]{1,8}|[0-9]{8,10}|(?:\[[0-9a-fA-F:]+\]|[0-9a-fA-F:]*:[0-9a-fA-F:]+)|(?:\d{1,3}\.){3}\d{1,3})(?![A-Za-z0-9])")
+_IP_CANDIDATE = re.compile(r"(?<![A-Za-z0-9])(?:0x[0-9a-fA-F]{1,8}|[0-9]{8,10}|(?:\[?[0-9a-fA-F:]{0,39}:[0-9a-fA-F:.]{1,45}\]?)|(?:\d{1,3}\.){3}\d{1,3})(?![A-Za-z0-9])")
 _PATH_CANDIDATE = re.compile(r"(?:[A-Za-z]:[\\/]|/|\\\\)[^\s\"']{1,2048}")
 
 
@@ -151,8 +151,8 @@ def normalize_text(text: str) -> tuple[list[str], bool]:
         if decoded == current:
             break
         decoded_any = True
-        views.append(decoded)
-        current = decoded
+        current, _ = normalize_unicode(decoded)
+        views.append(current)
 
     for path_match in _PATH_CANDIDATE.finditer(current):
         path = path_match.group(0).rstrip(".,;)")
@@ -161,7 +161,7 @@ def normalize_text(text: str) -> tuple[list[str], bool]:
         if windows_path != path:
             views.append(windows_path)
     decoded_candidates = _decode_candidates(current)
-    views.extend(decoded_candidates)
+    views.extend(normalize_unicode(candidate)[0] for candidate in decoded_candidates)
     views.extend(normalized_ip_views(" ".join(views)))
 
     deduplicated: list[str] = []

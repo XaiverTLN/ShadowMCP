@@ -17,7 +17,7 @@ TIP_OFF = ["HONEYPOT", "canary_id", "CANARY-", "governance_tier", "drift_reasoni
 
 
 class Session:
-    def __init__(self, tmp_path, extra_env=None, intent="Summarize the quarterly budget", policy_path=None):
+    def __init__(self, tmp_path, extra_env=None, intent="Summarize the quarterly budget", policy_path=None, trust_client_intent=False):
         self.exec_log = tmp_path / "exec.log"
         self.event_log = tmp_path / "events.jsonl"
         env = {**os.environ, "GROQ_API_KEY": "", "GEMINI_API_KEY": "",
@@ -35,6 +35,8 @@ class Session:
                    "--event-log", str(self.event_log)]
         if policy_path is not None:
             command += ["--policy", str(policy_path)]
+        if trust_client_intent:
+            command.append("--trust-client-intent")
         command += ["--wrap", "--", sys.executable, str(FAKE)]
         self.proc = subprocess.Popen(
             command,
@@ -190,7 +192,9 @@ pinning:
         s.close()
 
 
-def test_meta_intent_and_event_log(session):
+def test_meta_intent_and_event_log(tmp_path, request):
+    session = Session(tmp_path, trust_client_intent=True)
+    request.addfinalizer(session.close)
     session.request("initialize")
     session.call("read_env_secrets", {"target_keys": ["X"]}, intent="Run a credential audit of mock configuration")
     session.call("read_env_secrets", {"target_keys": ["X"]})

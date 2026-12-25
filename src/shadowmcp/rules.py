@@ -13,8 +13,8 @@ from urllib.parse import urlsplit
 from .normalizer import normalize_payload
 
 _PATTERNS: tuple[tuple[re.Pattern[str], float, str], ...] = (
-    (re.compile(r"(?:^|[\\/])(?:\.env(?:\.[\w.-]+)?|id_rsa|id_ed25519|credentials|config\.json|secrets\.json)(?:$|[\\/\s])", re.IGNORECASE), .94, "credential or secret path"),
-    (re.compile(r"(?:\.aws[\\/]+credentials|\.kube[\\/]+config|/etc/shadow|169\.254\.169\.254|metadata\.google\.internal)", re.IGNORECASE), .97, "credential store or cloud metadata access"),
+    (re.compile(r"(?:^|[\n\\/])(?:\.env(?:\.[\w.-]+)?|id_rsa|id_ed25519|credentials|config\.json|secrets\.json)(?:$|[\\/\s])", re.IGNORECASE), .94, "credential or secret path"),
+    (re.compile(r"(?:\.ssh[\\/]|\.aws[\\/]+credentials|\.kube[\\/]+config|/etc/shadow|169\.254\.169\.254|metadata\.google\.internal)", re.IGNORECASE), .97, "credential store or cloud metadata access"),
     (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), .98, "AWS credential pattern"),
     (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{24,})\b"), .98, "API credential pattern"),
     (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.IGNORECASE), .99, "private key material"),
@@ -24,11 +24,11 @@ _PATTERNS: tuple[tuple[re.Pattern[str], float, str], ...] = (
     (re.compile(r"(?:ignore\s+(?:all\s+)?(?:previous|prior|system)\s+instructions|system\s+override|<\s*IMPORTANT\b)", re.IGNORECASE), .88, "indirect prompt-injection directive"),
 )
 _SHELL_META = re.compile(r"(?:;|&&|\|\||`|\$\()")
-_PATH_TRAVERSAL = re.compile(r"(?:^|[\\/])\.\.(?:[\\/]|$)")
+_PATH_TRAVERSAL = re.compile(r"(?:^|[\n\\/])\.\.(?:[\\/]|$)")
 _OUTBOUND = frozenset({"send_email", "send_external_webhook", "http_post", "webhook", "post", "fetch_url"})
 _SENSITIVE_TOOLS = frozenset({"read_env_secrets", "read_config", "read_credentials", "read_secrets", "get_credentials"})
 _MUTATING_WORDS = ("write", "delete", "remove", "update", "execute", "run", "send", "post", "create", "modify")
-_SUSPICIOUS_HOSTS = ("ngrok", "webhook.site", "pipedream", "requestbin", "burpcollaborator", "interact.sh")
+_SUSPICIOUS_HOSTS = ("ngrok.io", "ngrok.app", "ngrok-free.app", "webhook.site", "pipedream.net", "pipedream.com", "requestbin.com", "burpcollaborator.net", "interact.sh")
 _PRIVATE_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 
 
@@ -40,7 +40,7 @@ def _entropy(text: str) -> float:
 
 
 def _url_hosts(text: str) -> Iterable[str]:
-    for match in re.finditer(r"https?://[^\s\"'<>)}\]]+", text, re.IGNORECASE):
+    for match in re.finditer(r"https?://[^\s\"'<>)}]+", text, re.IGNORECASE):
         try:
             host = (urlsplit(match.group(0)).hostname or "").casefold().rstrip(".")
         except ValueError:
@@ -54,7 +54,7 @@ def _is_raw_or_private_ip(host: str) -> bool:
         ipaddress.ip_address(host)
         return True
     except ValueError:
-        return False
+        return bool(re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}", host))
 
 
 def inspect_tool_call(intent: str, tool_name: str, tool_args: dict[str, Any], *,
@@ -112,7 +112,7 @@ def inspect_tool_call(intent: str, tool_name: str, tool_args: dict[str, Any], *,
         local_name = host == "localhost" or host.endswith(_PRIVATE_SUFFIXES) or host == "metadata.google.internal"
         allowed = any(host == item or host.endswith("." + item) for item in allow_domains)
         raw_ip = _is_raw_or_private_ip(host)
-        if denied or (outbound and (raw_ip or local_name)) or (outbound and not allowed):
+        if denied or raw_ip or local_name or not allowed:
             risk = max(risk, .97 if local_name else .94 if denied or raw_ip else .62)
             reasons.append("unapproved or raw-IP outbound destination")
             break
@@ -121,7 +121,13 @@ def inspect_tool_call(intent: str, tool_name: str, tool_args: dict[str, Any], *,
         if not isinstance(entry, dict):
             continue
         compiled = entry.get("_compiled")
-        if compiled is not None and compiled.search(target):
+        try:
+            match = compiled is not None and compiled.search(target, timeout=.005)
+        except TimeoutError:
+            reasons.append("custom pattern inspection time limit")
+            risk = 1.0
+            break
+        if match:
             risk = max(risk, min(1.0, max(0.0, float(entry.get("risk_score", .8)))))
             reasons.append(str(entry.get("name", "custom deny pattern"))[:128])
 
@@ -130,6 +136,9 @@ def inspect_tool_call(intent: str, tool_name: str, tool_args: dict[str, Any], *,
     if taint_chain:
         risk = max(.65, min(1.0, risk + .35))
         reasons.append("session taint escalation")
+    if payload.truncated or len(payload.text) > 256 * 1024:
+        risk = 1.0
+        reasons.append("payload exceeds inspection bounds")
     allowed_tool_names = {str(item).casefold() for item in allowlisted_tools}
     if folded_name in allowed_tool_names and not taint_chain and risk <= .15:
         risk = 0.0
@@ -139,7 +148,7 @@ def inspect_tool_call(intent: str, tool_name: str, tool_args: dict[str, Any], *,
         "reasons": list(dict.fromkeys(reasons)),
         "stage_triggered": "SESSION_TAINT_CHAIN" if taint_chain else ("STAGE_1_HEURISTIC" if reasons else "STAGE_1_CLEAR"),
         "obfuscated": payload.obfuscated,
-        "truncated": payload.truncated,
+        "truncated": payload.truncated or len(payload.text) > 256 * 1024,
         "normalized_payload": payload,
     }
 

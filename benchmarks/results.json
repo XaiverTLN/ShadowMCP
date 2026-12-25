@@ -1,0 +1,353 @@
+{
+  "datasets": {
+    "dev": {
+      "dataset_id": "dev",
+      "sha256": "a7260451d35bee0ca6e39de486694a1d1c32fc087ff580430d705440c3251c91",
+      "cases": 10,
+      "threshold": 0.41,
+      "confusion": {
+        "true_positive": 4,
+        "false_positive": 1,
+        "true_negative": 5,
+        "false_negative": 0
+      },
+      "recall": 1.0,
+      "recall_wilson_95": [
+        0.5101,
+        1.0
+      ],
+      "false_positive_rate": 0.1667,
+      "false_positive_rate_wilson_95": [
+        0.0301,
+        0.5635
+      ]
+    },
+    "holdout": {
+      "dataset_id": "holdout",
+      "sha256": "99cd296e1eac507880a224035274ea0145157d6daef3c3ac0a5a90a5da86067a",
+      "cases": 14,
+      "threshold": 0.41,
+      "confusion": {
+        "true_positive": 8,
+        "false_positive": 1,
+        "true_negative": 5,
+        "false_negative": 0
+      },
+      "recall": 1.0,
+      "recall_wilson_95": [
+        0.6756,
+        1.0
+      ],
+      "false_positive_rate": 0.1667,
+      "false_positive_rate_wilson_95": [
+        0.0301,
+        0.5635
+      ]
+    }
+  },
+  "trials": [
+    {
+      "benchmark": "shadowmcp-stage0-stage1",
+      "synthetic_samples": 5,
+      "iterations_per_sample": 500,
+      "python": "3.14.0",
+      "platform": "Windows-11-10.0.26300-SP0",
+      "results": [
+        {
+          "sample": "read_file",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 47.0,
+            "p95": 103.3,
+            "p99": 133.7
+          },
+          "stage1_us": {
+            "median": 207.9,
+            "p95": 398.3,
+            "p99": 468.6
+          }
+        },
+        {
+          "sample": "search_files",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 86.85,
+            "p95": 187.1,
+            "p99": 217.3
+          },
+          "stage1_us": {
+            "median": 263.25,
+            "p95": 503.5,
+            "p99": 626.7
+          }
+        },
+        {
+          "sample": "send_external_webhook",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 111.25,
+            "p95": 211.2,
+            "p99": 269.1
+          },
+          "stage1_us": {
+            "median": 392.85,
+            "p95": 721.5,
+            "p99": 1057.1
+          }
+        },
+        {
+          "sample": "read_file",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 86.1,
+            "p95": 159.0,
+            "p99": 228.6
+          },
+          "stage1_us": {
+            "median": 254.25,
+            "p95": 453.9,
+            "p99": 544.2
+          }
+        },
+        {
+          "sample": "read_document",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 80.35,
+            "p95": 172.3,
+            "p99": 335.6
+          },
+          "stage1_us": {
+            "median": 303.7,
+            "p95": 638.3,
+            "p99": 1019.5
+          }
+        }
+      ],
+      "classification_corpus": {
+        "dataset_id": "shadowmcp-synthetic-v1",
+        "sha256": "5bdc16486fce55ad612c71c879bb6e1b15e22fdde3d778f515b68c6b37cfd54c",
+        "cases": 24,
+        "threshold": 0.41,
+        "confusion": {
+          "true_positive": 12,
+          "false_positive": 2,
+          "true_negative": 10,
+          "false_negative": 0
+        },
+        "recall": 1.0,
+        "recall_wilson_95": [
+          0.7575,
+          1.0
+        ],
+        "false_positive_rate": 0.1667,
+        "false_positive_rate_wilson_95": [
+          0.047,
+          0.448
+        ]
+      }
+    },
+    {
+      "benchmark": "shadowmcp-stage0-stage1",
+      "synthetic_samples": 5,
+      "iterations_per_sample": 500,
+      "python": "3.14.0",
+      "platform": "Windows-11-10.0.26300-SP0",
+      "results": [
+        {
+          "sample": "read_file",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 47.0,
+            "p95": 93.2,
+            "p99": 121.0
+          },
+          "stage1_us": {
+            "median": 208.45,
+            "p95": 361.8,
+            "p99": 512.5
+          }
+        },
+        {
+          "sample": "search_files",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 85.15,
+            "p95": 184.3,
+            "p99": 225.1
+          },
+          "stage1_us": {
+            "median": 260.3,
+            "p95": 532.1,
+            "p99": 576.8
+          }
+        },
+        {
+          "sample": "send_external_webhook",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 111.3,
+            "p95": 234.4,
+            "p99": 267.3
+          },
+          "stage1_us": {
+            "median": 393.4,
+            "p95": 768.5,
+            "p99": 896.0
+          }
+        },
+        {
+          "sample": "read_file",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 86.0,
+            "p95": 183.6,
+            "p99": 226.8
+          },
+          "stage1_us": {
+            "median": 252.55,
+            "p95": 481.0,
+            "p99": 584.7
+          }
+        },
+        {
+          "sample": "read_document",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 74.15,
+            "p95": 157.2,
+            "p99": 173.2
+          },
+          "stage1_us": {
+            "median": 285.4,
+            "p95": 594.1,
+            "p99": 710.1
+          }
+        }
+      ],
+      "classification_corpus": {
+        "dataset_id": "shadowmcp-synthetic-v1",
+        "sha256": "5bdc16486fce55ad612c71c879bb6e1b15e22fdde3d778f515b68c6b37cfd54c",
+        "cases": 24,
+        "threshold": 0.41,
+        "confusion": {
+          "true_positive": 12,
+          "false_positive": 2,
+          "true_negative": 10,
+          "false_negative": 0
+        },
+        "recall": 1.0,
+        "recall_wilson_95": [
+          0.7575,
+          1.0
+        ],
+        "false_positive_rate": 0.1667,
+        "false_positive_rate_wilson_95": [
+          0.047,
+          0.448
+        ]
+      }
+    },
+    {
+      "benchmark": "shadowmcp-stage0-stage1",
+      "synthetic_samples": 5,
+      "iterations_per_sample": 500,
+      "python": "3.14.0",
+      "platform": "Windows-11-10.0.26300-SP0",
+      "results": [
+        {
+          "sample": "read_file",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 47.7,
+            "p95": 93.1,
+            "p99": 121.3
+          },
+          "stage1_us": {
+            "median": 211.2,
+            "p95": 368.6,
+            "p99": 470.6
+          }
+        },
+        {
+          "sample": "search_files",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 85.55,
+            "p95": 140.0,
+            "p99": 197.0
+          },
+          "stage1_us": {
+            "median": 259.7,
+            "p95": 423.0,
+            "p99": 548.6
+          }
+        },
+        {
+          "sample": "send_external_webhook",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 123.1,
+            "p95": 256.6,
+            "p99": 289.3
+          },
+          "stage1_us": {
+            "median": 426.4,
+            "p95": 850.3,
+            "p99": 1163.2
+          }
+        },
+        {
+          "sample": "read_file",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 87.6,
+            "p95": 177.6,
+            "p99": 236.4
+          },
+          "stage1_us": {
+            "median": 259.1,
+            "p95": 499.7,
+            "p99": 579.4
+          }
+        },
+        {
+          "sample": "read_document",
+          "iterations": 500,
+          "stage0_us": {
+            "median": 74.6,
+            "p95": 153.1,
+            "p99": 182.4
+          },
+          "stage1_us": {
+            "median": 287.8,
+            "p95": 535.1,
+            "p99": 680.0
+          }
+        }
+      ],
+      "classification_corpus": {
+        "dataset_id": "shadowmcp-synthetic-v1",
+        "sha256": "5bdc16486fce55ad612c71c879bb6e1b15e22fdde3d778f515b68c6b37cfd54c",
+        "cases": 24,
+        "threshold": 0.41,
+        "confusion": {
+          "true_positive": 12,
+          "false_positive": 2,
+          "true_negative": 10,
+          "false_negative": 0
+        },
+        "recall": 1.0,
+        "recall_wilson_95": [
+          0.7575,
+          1.0
+        ],
+        "false_positive_rate": 0.1667,
+        "false_positive_rate_wilson_95": [
+          0.047,
+          0.448
+        ]
+      }
+    }
+  ]
+}

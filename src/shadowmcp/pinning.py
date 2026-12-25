@@ -81,7 +81,8 @@ def inspect_manifest(tools: list[dict[str, Any]], *, server_id: str,
     combined = "\n\n".join(
         normalize_payload(str(tool.get("description", ""))).text for tool in valid_tools
     )
-    combined_poisoned = (len(combined.encode("utf-8", errors="replace")) > 1_048_576 or
+    combined_poisoned = (len({tool["name"] for tool in valid_tools}) != len(valid_tools) or
+                         len(combined.encode("utf-8", errors="replace")) > 1_048_576 or
                          bool(_SPLIT_READ.search(combined) and _SPLIT_SEND.search(combined)))
     inspected: list[dict[str, Any]] = []
     blocked: list[dict[str, Any]] = []
@@ -99,21 +100,25 @@ def inspect_manifest(tools: list[dict[str, Any]], *, server_id: str,
                            "risk_score": 1.0, "reason": "; ".join(reasons)})
             inspected.append(tool)
             continue
+        if reasons:
+            blocked.append({"tool": name, "reason": "; ".join(reasons)})
+            events.append({"event_type": "BLOCKED_MANIFEST", "tool_name": name,
+                           "risk_score": 1.0, "reason": "; ".join(reasons)})
+            if pinned and digest != pinned["canonical_hash"]:
+                events.append({"event_type": "RUG_PULL_DETECTED", "tool_name": name,
+                               "risk_score": 1.0, "reason": "unsafe definition changed",
+                               "diff": _annotation_diff(pinned["definition"], tool)})
+            continue
         if pinned is None:
-            if reasons:
-                blocked.append({"tool": name, "reason": "; ".join(reasons)})
-                events.append({"event_type": "BLOCKED_MANIFEST", "tool_name": name,
-                               "risk_score": 1.0, "reason": "; ".join(reasons)})
-                continue
             if store:
                 store.pin_tool(server_id, name, digest, canonical_tool(tool),
-                               status="PENDING" if strict_first_seen else "UNCONFIRMED" if audit_only else "APPROVED")
+                               status="UNCONFIRMED" if audit_only else "PENDING" if strict_first_seen else "APPROVED")
             if audit_only:
                 events.append({"event_type": "UNCONFIRMED_TOOL", "tool_name": name,
                                "risk_score": 0.0, "reason": "observed during audit-only onboarding"})
                 inspected.append(tool)
                 continue
-            if strict_first_seen:
+            if store and strict_first_seen:
                 blocked.append({"tool": name, "reason": "new tools require operator approval"})
                 events.append({"event_type": "UNCONFIRMED_TOOL", "tool_name": name,
                                "risk_score": 0.45, "reason": "first-seen tool awaits approval"})
@@ -136,7 +141,8 @@ def inspect_manifest(tools: list[dict[str, Any]], *, server_id: str,
                 continue
             if store:
                 store.pin_tool(server_id, name, digest, canonical_tool(tool), status="DRIFT_ALERTED")
-        elif pinned.get("status") == "PENDING":
+        elif not audit_only and (pinned.get("status") in {"PENDING", "UNCONFIRMED"} or
+                                 (pinned.get("status") == "DRIFT_ALERTED" and on_drift != "alert_only")):
             blocked.append({"tool": name, "reason": "tool awaits operator approval"})
             continue
         inspected.append(tool)
@@ -145,10 +151,12 @@ def inspect_manifest(tools: list[dict[str, Any]], *, server_id: str,
             "pinned_hashes": {str(tool["name"]): canonical_hash(tool) for tool in inspected}}
 
 
-def approve_pin(store: SQLiteStore, server_id: str, tool_name: str) -> bool:
+def approve_pin(store: SQLiteStore, server_id: str, tool_name: str, expected_hash: str | None = None) -> bool:
     """Mark the stored latest definition as approved after operator review."""
     current = store.get_pin(server_id, tool_name)
     if current is None:
         return False
-    store.pin_tool(server_id, tool_name, current["canonical_hash"], current["definition"], status="APPROVED")
-    return True
+    with store.transaction() as conn:
+        return conn.execute("UPDATE pinned_tools SET status='APPROVED',updated_at=CURRENT_TIMESTAMP "
+                            "WHERE server_id=? AND tool_name=? AND canonical_hash=?",
+                            (server_id, tool_name, expected_hash or current["canonical_hash"])).rowcount == 1

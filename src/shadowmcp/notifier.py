@@ -4,47 +4,19 @@ from __future__ import annotations
 
 import hmac
 import json
-import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
 from .judge import redact_payload
-from .storage import SQLiteStore, issue_ipc_token
-
-LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-
-
-def _local_origin(value: str, port: int) -> bool:
-    try:
-        parsed = urlsplit(value)
-        return parsed.scheme == "http" and parsed.hostname in LOCAL_HOSTS and parsed.port == port and not parsed.username
-    except ValueError:
-        return False
+from .network import post_json, public_endpoint
+from .storage import SQLiteStore, default_state_dir, issue_ipc_token
 
 
 def validate_webhook_url(url: str) -> None:
-    parsed = urlsplit(url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise ValueError("webhook URL must use HTTPS")
-    if parsed.username or parsed.password:
-        raise ValueError("webhook URL cannot contain user information")
-    try:
-        records = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise ValueError("webhook host could not be resolved") from exc
-    if not records:
-        raise ValueError("webhook host did not resolve")
-    for record in records:
-        try:
-            address = __import__("ipaddress").ip_address(record[4][0])
-        except ValueError as exc:
-            raise ValueError("webhook host resolved to an invalid address") from exc
-        if not address.is_global:
-            raise ValueError("webhook host resolves to a non-public address")
+    public_endpoint(url)
 
 
 def webhook_payload(event: dict[str, Any]) -> dict[str, Any]:
@@ -60,10 +32,14 @@ def webhook_payload(event: dict[str, Any]) -> dict[str, Any]:
 
 def send_webhook(url: str, event: dict[str, Any], *, timeout: float = 3.0) -> bool:
     """Send only a redacted metadata summary to an HTTPS destination."""
-    validate_webhook_url(url)
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-            response = client.post(url, json=webhook_payload(event))
+        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
+            payload = webhook_payload(event)
+            payload["summary"] = "A protected tool call requires operator attention."
+            host = httpx.URL(url).host
+            if host in {"hooks.slack.com", "discord.com", "discordapp.com"}:
+                payload = {"text" if host == "hooks.slack.com" else "content": json.dumps(payload, ensure_ascii=True).replace("@", "")}
+            response = post_json(client, url, payload, {})
             response.raise_for_status()
         return True
     except httpx.HTTPError:
@@ -93,6 +69,10 @@ class LocalControlServer:
             server_version = "ShadowMCP-Local/1"
             sys_version = ""
 
+            def setup(self) -> None:
+                super().setup()
+                self.connection.settimeout(2.0)
+
             def log_message(self, _format: str, *_args: Any) -> None:
                 return
 
@@ -108,12 +88,13 @@ class LocalControlServer:
                     self._reject(403)
                     return False
                 origin = self.headers.get("Origin")
-                if origin and not _local_origin(origin, owner.port):
+                if (origin is not None and origin != "http://" + host) or any(
+                        len(self.headers.get_all(field, [])) > 1 for field in ("Host", "Origin", "Authorization", "Content-Length")):
                     self._reject(403)
                     return False
                 supplied = self.headers.get("Authorization", "")
                 expected = f"Bearer {owner.token}"
-                if not hmac.compare_digest(supplied, expected):
+                if not hmac.compare_digest(supplied.encode(), expected.encode()):
                     self._reject(401)
                     return False
                 return True
@@ -134,7 +115,7 @@ class LocalControlServer:
                     return
                 try:
                     body = json.loads(self.rfile.read(length) or b"{}")
-                except (json.JSONDecodeError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError, RecursionError):
                     self._reject(400)
                     return
                 if not isinstance(body, dict):
@@ -195,10 +176,24 @@ class LocalControlServer:
         if self._httpd is None or not self.token:
             return False
         try:
-            with httpx.Client(timeout=0.3, follow_redirects=False) as client:
+            with httpx.Client(timeout=0.3, follow_redirects=False, trust_env=False) as client:
                 response = client.post(f"http://127.0.0.1:{self.port}/internal/notify",
                                        headers={"Authorization": f"Bearer {self.token}"},
                                        json={"event_id": event_id})
             return response.status_code == 204
         except httpx.HTTPError:
             return False
+
+def notify_console(event_id: str, port: int) -> bool:
+    """Only send a wake-up signal. Decisions always come from the database."""
+    try:
+        token_path = default_state_dir() / "ipc.token"
+        if token_path.is_symlink() or not token_path.is_file():
+            return False
+        token = token_path.read_text(encoding="ascii").strip()
+        with httpx.Client(timeout=.3, follow_redirects=False, trust_env=False) as client:
+            response = client.post(f"http://127.0.0.1:{port}/internal/notify",
+                                   headers={"Authorization": f"Bearer {token}"}, json={"event_id": event_id})
+            return response.status_code == 204
+    except (OSError, ValueError, httpx.HTTPError):
+        return False

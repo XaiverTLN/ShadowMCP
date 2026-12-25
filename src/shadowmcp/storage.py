@@ -21,11 +21,14 @@ from typing import Any
 ZERO_HASH = "0" * 64
 DEFAULT_MAX_EVENTS = 50_000
 _SENSITIVE_PATTERNS = (
+    (re.compile(r"(?i)(?:gsk_[\w-]{12,}|AIza[\w-]{24,}|xox[baprs]-[\w-]{10,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)"), "[REDACTED_SECRET]"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{8,}={0,2}"), r"\1[REDACTED_SECRET]"),
+    (re.compile(r"(?i)((?:password|passwd|api[_-]?key|secret|token|signature|authorization|access_key)\s*[:=]\s*)[^\s&|,;]+"), r"\1[REDACTED_SECRET]"),
+    (re.compile(r"(?i)(://)[^/\s@]+@"), r"\1[REDACTED_SECRET]@"),
     (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), "[REDACTED_AWS_KEY]"),
     (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[REDACTED_SSN]"),
     (re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE), "[REDACTED_EMAIL]"),
     (re.compile(r"(?<!\w)(?:\+?\d{1,3}[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}(?!\w)"), "[REDACTED_PHONE]"),
-    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{12,}={0,2}"), r"\1[REDACTED_SECRET]"),
     (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{24,})\b"), "[REDACTED_SECRET]"),
     (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.IGNORECASE), "[REDACTED_PRIVATE_KEY]"),
 )
@@ -49,7 +52,7 @@ def _ensure_private_parent(path: Path) -> None:
     if parent.is_symlink():
         raise OSError(f"Refusing symlinked ShadowMCP state directory: {parent}")
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if os.name == "posix":
+    if os.name == "posix" and parent == (Path.home() / ".shadowmcp"):
         os.chmod(parent, 0o700)
 
 
@@ -84,7 +87,7 @@ def _redact_bounded(value: Any, depth: int, budget: list[int]) -> Any:
             if index >= 1024 or budget[0] <= 0:
                 cleaned["_shadowmcp_truncated_items"] = True
                 break
-            name = str(key)[:256]
+            name = str(_redact_bounded(str(key)[:256], depth + 1, budget))
             if any(token in name.casefold() for token in
                    ("password", "secret", "api_key", "apikey", "access_key", "credential",
                     "token", "authorization", "private_key")):
@@ -121,7 +124,9 @@ class SQLiteStore:
         _refuse_symlink(self.path)
         conn = self.connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             self._initialize(conn)
+            conn.execute("COMMIT")
         finally:
             conn.close()
         if os.name == "posix" and self.path.exists():
@@ -132,7 +137,16 @@ class SQLiteStore:
         self._reader_connection = self.connect()
 
     def connect(self) -> sqlite3.Connection:
-        _refuse_symlink(self.path)
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            _refuse_symlink(Path(str(self.path) + suffix))
+        if os.name == "posix":
+            fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                if os.fstat(fd).st_nlink != 1:
+                    raise OSError("Refusing hard-linked state file")
+                os.fchmod(fd, 0o600)
+            finally:
+                os.close(fd)
         conn = sqlite3.connect(str(self.path), timeout=5.0, isolation_level=None,
                                check_same_thread=False)
         conn.row_factory = sqlite3.Row
@@ -162,6 +176,7 @@ class SQLiteStore:
         if schema_version > 1:
             raise RuntimeError(f"ShadowMCP database schema {schema_version} is newer than this program")
         statements = (
+            "CREATE TABLE IF NOT EXISTS schema_version(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
             """CREATE TABLE IF NOT EXISTS events (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 event_id TEXT NOT NULL UNIQUE,
@@ -226,6 +241,7 @@ class SQLiteStore:
             conn.execute(statement)
         conn.execute("INSERT OR IGNORE INTO audit_checkpoints(singleton, seq, entry_hash, updated_at) VALUES(1, 0, ?, ?)",
                      (ZERO_HASH, _utc_now()))
+        conn.execute("INSERT OR IGNORE INTO schema_version VALUES(1,?)", (_utc_now(),))
         if schema_version < 1:
             conn.execute("PRAGMA user_version=1")
 
@@ -298,18 +314,22 @@ class SQLiteStore:
         conn.execute("UPDATE audit_checkpoints SET seq=?, entry_hash=?, updated_at=? WHERE singleton=1",
                      (int(row["seq"]), str(row["entry_hash"]), _utc_now()))
         conn.execute("DELETE FROM events WHERE seq <= ?", (int(row["seq"]),))
+        conn.execute("DELETE FROM pending_reviews WHERE expires_at<? AND event_id NOT IN (SELECT event_id FROM events)", (time.time(),))
 
     def get_events(self, *, after_seq: int = 0, limit: int = 200,
-                   tier: str | None = None) -> list[dict[str, Any]]:
+                   tier: str | None = None, latest: bool = False) -> list[dict[str, Any]]:
         limit = min(5000, max(1, int(limit)))
         conn = self.connect()
         try:
+            query = "SELECT * FROM events WHERE seq>?"
+            bindings: list[Any] = [int(after_seq)]
             if tier:
-                rows = conn.execute("SELECT * FROM events WHERE seq>? AND governance_tier=? ORDER BY seq LIMIT ?",
-                                    (int(after_seq), tier, limit)).fetchall()
-            else:
-                rows = conn.execute("SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?",
-                                    (int(after_seq), limit)).fetchall()
+                query += " AND governance_tier=?"
+                bindings.append(tier)
+            query += " ORDER BY seq DESC LIMIT ?" if latest else " ORDER BY seq LIMIT ?"
+            rows = conn.execute(query, [*bindings, limit]).fetchall()
+            if latest:
+                rows.reverse()
             result = []
             for row in rows:
                 item = dict(row)
@@ -341,18 +361,28 @@ class SQLiteStore:
     def verify_hash_chain(self) -> dict[str, Any]:
         conn = self.connect()
         try:
+            conn.execute("BEGIN")
             checkpoint = conn.execute("SELECT seq, entry_hash FROM audit_checkpoints WHERE singleton=1").fetchone()
             expected_prev = str(checkpoint["entry_hash"] if checkpoint else ZERO_HASH)
             checkpoint_seq = int(checkpoint["seq"] if checkpoint else 0)
-            rows = conn.execute("SELECT seq,event_id,timestamp,payload_json,prev_hash,entry_hash FROM events WHERE seq>? ORDER BY seq",
-                                (checkpoint_seq,)).fetchall()
+            last = checkpoint_seq
+            rows = conn.execute("SELECT * FROM events ORDER BY seq")
             for row in rows:
                 digest = self._event_hash(expected_prev, str(row["event_id"]), str(row["timestamp"]), str(row["payload_json"]))
-                if not hmac.compare_digest(str(row["prev_hash"]), expected_prev) or not hmac.compare_digest(str(row["entry_hash"]), digest):
-                    return {"valid": False, "seq": int(row["seq"]), "checkpoint_seq": checkpoint_seq}
+                if (row["seq"] != last + 1 or row["prev_hash"] != expected_prev or row["entry_hash"] != digest):
+                    return {"valid": False, "seq": last + 1, "checkpoint_seq": checkpoint_seq}
+                payload = json.loads(row["payload_json"])
+                fields = {"tool_called": "tool_name", "risk_score": "risk_score",
+                          "governance_tier": "governance_tier", "action_taken": "action_taken"}
+                if any(key in payload and payload[key] != row[column] for key, column in fields.items()):
+                    return {"valid": False, "seq": row["seq"], "checkpoint_seq": checkpoint_seq}
+                last = row["seq"]
                 expected_prev = digest
-            return {"valid": True, "seq": int(rows[-1]["seq"]) if rows else checkpoint_seq,
-                    "checkpoint_seq": checkpoint_seq, "entries_verified": len(rows)}
+            high = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='events'").fetchone()
+            if high and last != high["seq"]:
+                return {"valid": False, "seq": last + 1, "checkpoint_seq": checkpoint_seq}
+            return {"valid": True, "seq": last, "checkpoint_seq": checkpoint_seq,
+                    "entries_verified": last - checkpoint_seq}
         finally:
             conn.close()
 
@@ -368,6 +398,19 @@ class SQLiteStore:
             conn.execute("UPDATE audit_checkpoints SET seq=0,entry_hash=?,updated_at=? WHERE singleton=1",
                          (ZERO_HASH, _utc_now()))
 
+    def observe_domains(self, server_id: str, arguments: dict[str, Any]) -> None:
+        from .normalizer import normalize_payload
+        from .rules import _url_hosts
+
+        for host in sorted(set(_url_hosts(normalize_payload(arguments).text)))[:32]:
+            if len(host) <= 253 and re.fullmatch(r"[a-z0-9.-]+", host):
+                self.set_flag("observed_domain:" + server_id + ":" + host, {"server": server_id, "domain": host})
+
+    def observed_domains(self) -> list[dict[str, str]]:
+        with self._reader() as conn:
+            return [json.loads(row[0]) for row in conn.execute(
+                "SELECT value FROM runtime_flags WHERE key GLOB 'observed_domain:*' ORDER BY key")]
+
     def set_flag(self, key: str, value: Any) -> None:
         data = json.dumps(_redact(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
         with self.transaction() as conn:
@@ -382,7 +425,7 @@ class SQLiteStore:
             try:
                 return json.loads(row["value"])
             except json.JSONDecodeError:
-                return default
+                raise ValueError("Invalid runtime state") from None
 
     def set_session_taint(self, session_id: str, reason: str) -> None:
         value = self.get_flag(f"session_taint:{session_id}", {"tainted": False, "reasons": []})
@@ -517,8 +560,8 @@ class SQLiteStore:
     def pending_reviews(self, *, limit: int = 100) -> list[dict[str, Any]]:
         conn = self.connect()
         try:
-            rows = conn.execute("SELECT * FROM pending_reviews WHERE status='PENDING' ORDER BY created_at LIMIT ?",
-                                (min(1000, max(1, limit)),)).fetchall()
+            rows = conn.execute("SELECT * FROM pending_reviews WHERE status='PENDING' AND expires_at>? ORDER BY created_at LIMIT ?",
+                                (time.time(), min(1000, max(1, limit)))).fetchall()
             return [dict(row) for row in rows]
         finally:
             conn.close()
@@ -546,7 +589,7 @@ class SQLiteStore:
 
     def wait_for_review(self, event_id: str, *, timeout_seconds: float = 45.0,
                         poll_seconds: float = 0.25) -> str:
-        deadline = time.time() + max(0, timeout_seconds)
+        deadline = time.monotonic() + max(0, timeout_seconds)
         while True:
             record = self.get_review(event_id)
             if record is None:
@@ -554,12 +597,15 @@ class SQLiteStore:
             status = str(record["status"])
             if status != "PENDING":
                 return status
-            if time.time() >= deadline or time.time() >= float(record["expires_at"]):
+            if self.get_flag("server_quarantined", False):
+                self.resolve_review(event_id, "QUARANTINE")
+                return "QUARANTINED"
+            if time.monotonic() >= deadline or time.time() >= float(record["expires_at"]):
                 with self.transaction() as conn:
                     conn.execute("UPDATE pending_reviews SET status='TIMED_OUT',decision='TIMED_OUT',updated_at=? WHERE event_id=? AND status='PENDING'",
                                  (_utc_now(), event_id))
                 return "TIMED_OUT"
-            time.sleep(min(poll_seconds, max(0.0, deadline - time.time())))
+            time.sleep(min(poll_seconds, max(0.0, deadline - time.monotonic())))
 
 
 def issue_ipc_token(path: str | os.PathLike[str] | None = None) -> str:
@@ -568,15 +614,21 @@ def issue_ipc_token(path: str | os.PathLike[str] | None = None) -> str:
     _ensure_private_parent(target)
     _refuse_symlink(target)
     token = secrets.token_urlsafe(32)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    # Replace the directory entry atomically, even if the old path was a hard link.
+    temp = target.with_name(f".{target.name}.{secrets.token_hex(8)}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
-    fd = os.open(target, flags, 0o600)
+    fd = os.open(temp, flags, 0o600)
     try:
-        os.write(fd, token.encode("ascii"))
-        os.fsync(fd)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(token.encode("ascii"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        _refuse_symlink(target)
+        os.replace(temp, target)
     finally:
-        os.close(fd)
+        temp.unlink(missing_ok=True)
     if os.name == "posix":
         os.chmod(target, 0o600)
     return token

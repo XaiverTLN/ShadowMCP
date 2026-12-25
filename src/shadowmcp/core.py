@@ -327,7 +327,10 @@ def _append_event_log(event: dict[str, Any]) -> None:
         line = json.dumps({"origin": _EVENT_LOG.get("origin", "adapter"), "pid": os.getpid(),
                            "event": _redact_storage_payload(event)},
                           ensure_ascii=False, default=str)
-        with _LOG_LOCK, open(path, "a", encoding="utf-8") as handle:
+        if Path(path).is_symlink():
+            raise OSError("Refusing symlinked event log")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        with _LOG_LOCK, os.fdopen(os.open(path, flags, 0o600), "a", encoding="utf-8") as handle:
             handle.write(line + "\n")
     except OSError:
         pass
@@ -712,7 +715,7 @@ def get_dashboard_state() -> dict[str, Any]:
     storage_available = True
     try:
         store = _get_state_store()
-        persisted_events = [record["event"] for record in reversed(store.get_events(limit=1000))]
+        persisted_events = [record["event"] for record in reversed(store.get_events(limit=1000, latest=True))]
         known = {str(event.get("event_id")) for event in current}
         current.extend(event for event in persisted_events if str(event.get("event_id")) not in known)
         persisted_pending = store.pending_reviews()
@@ -1172,6 +1175,8 @@ def export_protected_mcp_config(
     return json.dumps(config, indent=2, ensure_ascii=False)
 
 def reset_state_for_tests() -> None:
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        raise RuntimeError("State reset is restricted to pytest")
     global _EVENT_COUNT, _CANARY_COUNT, _SERVER_QUARANTINED
     with _LOCK:
         EVENTS.clear()

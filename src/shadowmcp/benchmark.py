@@ -44,7 +44,10 @@ def _corpus_results() -> dict[str, Any]:
     corpus_path = files("shadowmcp").joinpath("data", "benchmark_v1.json")
     data = json.loads(corpus_path.read_text(encoding="utf-8"))
     raw = corpus_path.read_bytes()
-    rows = data["cases"]
+    return classify(data["cases"], data["dataset_id"], raw)
+
+
+def classify(rows: list[dict[str, Any]], dataset_id: str, raw: bytes) -> dict[str, Any]:
     counts = {name: 0 for name in ("true_positive", "false_positive", "true_negative", "false_negative")}
     for case in rows:
         result = inspect_tool_call(str(case["intent"]), str(case["tool"]), case["arguments"],
@@ -56,7 +59,7 @@ def _corpus_results() -> dict[str, Any]:
         counts[category] += 1
     positives = counts["true_positive"] + counts["false_negative"]
     negatives = counts["true_negative"] + counts["false_positive"]
-    return {"dataset_id": data["dataset_id"], "sha256": hashlib.sha256(raw).hexdigest(),
+    return {"dataset_id": dataset_id, "sha256": hashlib.sha256(raw).hexdigest(),
             "cases": len(rows), "threshold": .41, "confusion": counts,
             "recall": round(counts["true_positive"] / positives, 4) if positives else 0.0,
             "recall_wilson_95": _wilson(counts["true_positive"], positives),

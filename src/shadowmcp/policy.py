@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
+import regex
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -27,6 +28,7 @@ class Thresholds(StrictModel):
 class Stage2Config(StrictModel):
     provider: str = "none"
     secondary_provider: str = ""
+    secondary_model: str = ""
     model: str = "llama3.1:8b"
     base_url: str = "http://localhost:11434/v1"
     timeout_seconds: float = Field(default=6.0, gt=0, le=60)
@@ -62,6 +64,7 @@ class ShadowMCPPolicy(StrictModel):
     thresholds: Thresholds = Field(default_factory=Thresholds)
     stage2: Stage2Config = Field(default_factory=Stage2Config)
     pinning: PinningConfig = Field(default_factory=PinningConfig)
+    approved_calls: list[str] = Field(default_factory=list, max_length=1000)
     allowlisted_tools: list[str] = Field(default_factory=list)
     allowlisted_domains: list[str] = Field(default_factory=list)
     custom_deny_patterns: list[CustomDenyPattern] = Field(default_factory=list)
@@ -90,11 +93,14 @@ def _reject_unsafe_regex(pattern: str) -> None:
     if re.search(r"\\[1-9]|\(\?(?:[=!]|<[=!])", pattern):
         raise ValueError("custom regex backreferences and lookarounds are not allowed")
     try:
-        compiled = re.compile(pattern)
+        re.compile(pattern)
     except re.error as exc:
         raise ValueError("custom regex is invalid") from exc
     started = time.perf_counter()
-    compiled.search("a" * 256 + "!")
+    try:
+        regex.compile(pattern).search("a" * 256 + "!", timeout=.005)
+    except (TimeoutError, regex.error) as exc:
+        raise ValueError("custom regex exceeds safe activation limits") from exc
     if time.perf_counter() - started >= 0.005:
         raise ValueError("custom regex exceeds the 5 ms activation budget")
 
@@ -103,8 +109,14 @@ def validate_policy(raw: dict[str, Any] | None) -> ShadowMCPPolicy:
     policy = ShadowMCPPolicy.model_validate(raw or {})
     if policy.thresholds.review >= policy.thresholds.honeypot:
         raise ValueError("review threshold must be lower than honeypot threshold")
+    if len(policy.custom_deny_patterns) > 32:
+        raise ValueError("At most 32 custom patterns are allowed")
+    if policy.stage2.secondary_provider.casefold() not in {"", "none", "openai", "groq", "gemini", "ollama", "openrouter", "anthropic"}:
+        raise ValueError("Unsupported secondary provider")
     for pattern in policy.custom_deny_patterns:
         _reject_unsafe_regex(pattern.regex)
+    if not re.fullmatch(r"http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}/internal/notify", policy.alerts.local_ui_notify_url):
+        raise ValueError("Notification endpoint must be local")
     if policy.alerts.webhook_url and not policy.alerts.webhook_url.lower().startswith("https://"):
         raise ValueError("remote alert webhook URLs must use HTTPS")
     if policy.stage2.provider.casefold() not in {"none", "openai", "groq", "gemini", "ollama", "openrouter", "azure", "anthropic", "custom"}:
@@ -140,7 +152,7 @@ def load_policy(path: str | os.PathLike[str] | None = None) -> ShadowMCPPolicy:
     try:
         raw = yaml.safe_load(target.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise ValueError(f"invalid policy YAML: {exc}") from exc
+        raise ValueError("Invalid policy YAML") from exc
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):
@@ -148,7 +160,7 @@ def load_policy(path: str | os.PathLike[str] | None = None) -> ShadowMCPPolicy:
     try:
         return validate_policy(raw)
     except ValidationError as exc:
-        raise ValueError(f"invalid ShadowMCP policy: {exc}") from exc
+        raise ValueError("Invalid ShadowMCP policy fields") from exc
 
 
 def write_policy(path: str | os.PathLike[str], policy: ShadowMCPPolicy | dict[str, Any]) -> None:
@@ -203,6 +215,8 @@ class PolicyManager:
         try:
             current = self.path.stat().st_mtime_ns
         except FileNotFoundError:
+            if self._mtime_ns is not None:
+                raise ValueError("Active policy was removed")
             current = None
         if not force and current == self._mtime_ns:
             return False

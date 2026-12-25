@@ -472,7 +472,7 @@ if BACKEND_MODE == "FALLBACK":
     export_protected_mcp_config = _fb_export_protected_mcp_config
 
 try:
-    from .llm_client import require_byok
+    from shadowmcp.llm_client import require_byok
 
     PUBLIC_MODE = require_byok()
 except Exception:
@@ -896,10 +896,14 @@ def on_review(event_id: str, decision: str) -> None:
     # the facade for its one-shot approve/quarantine choices.
     if decision in {"APPROVED_SESSION", "ALWAYS_ALLOW"}:
         try:
-            from .storage import SQLiteStore
+            from shadowmcp.storage import SQLiteStore
 
             store = SQLiteStore()
-            if not store.resolve_review(event_id, decision):
+            try:
+                resolved = store.resolve_review(event_id, decision)
+            finally:
+                store.close()
+            if not resolved:
                 raise KeyError("review is already closed or expired")
             flash("success", f"Operator decision recorded: {event_id} ({decision.lower().replace('_', ' ')}).")
         except (KeyError, OSError, ValueError, RuntimeError) as exc:
@@ -1683,7 +1687,7 @@ with col_right:
                 st.json({k: active.get(k) for k in REQUIRED_EVENT_KEYS} | {k: v for k, v in active.items() if k not in REQUIRED_EVENT_KEYS})
 
     # 3. Non-blocking Tier 2 human-in-the-loop operator cards
-    @st.fragment(run_every="3s")
+    @st.fragment(run_every="2s")
     def render_review_queue() -> None:
         live_dash = load_dashboard_state()
         pending = [p for p in live_dash.get("pending_reviews", []) if isinstance(p, dict)]
@@ -1717,10 +1721,10 @@ with col_right:
                 st.button(f"Approve once · {rid}", key=f"approve_{rid}", on_click=on_review,
                           args=(rid, "APPROVE"), width="stretch", disabled=approval_locked)
             with session_col:
-                st.button(f"Approve session · {rid}", key=f"approve_session_{rid}", on_click=on_review,
+                st.button(f"Remember in session · {rid}", key=f"approve_session_{rid}", on_click=on_review,
                           args=(rid, "APPROVED_SESSION"), width="stretch", disabled=approval_locked)
             with always_col:
-                st.button(f"Always allow tool · {rid}", key=f"always_allow_{rid}", on_click=on_review,
+                st.button(f"Remember exact call · {rid}", key=f"always_allow_{rid}", on_click=on_review,
                           args=(rid, "ALWAYS_ALLOW"), width="stretch", disabled=approval_locked)
             with quarantine_col:
                 st.button(f"Quarantine · {rid}", key=f"quarantine_{rid}", on_click=on_review,
@@ -1813,7 +1817,7 @@ with col_right:
 # ---------------------------------------------------------------------------
 # Full-width 17-field SOC telemetry table + compliance footer
 # ---------------------------------------------------------------------------
-@st.fragment(run_every="3s")
+@st.fragment(run_every="2s")
 def render_live_telemetry() -> None:
     live_dash = load_dashboard_state()
     st.html('<h2 class="section-head">📊 SOC Telemetry · 17-Field Audit Log</h2>')

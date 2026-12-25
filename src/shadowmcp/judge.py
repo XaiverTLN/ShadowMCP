@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import llm_client
 from .keyring_store import get_key
+from .network import post_json
 from .normalizer import normalize_payload
 from .policy import ShadowMCPPolicy, policy_hash
 from .storage import SQLiteStore
@@ -60,10 +61,10 @@ def _retry_delay(value: str) -> float | None:
 
 
 class JudgeVerdict(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="forbid", strict=True)
     risk_score: float = Field(ge=0, le=1)
-    intent_drift: bool = False
-    reason: str = Field(default="", max_length=1000)
+    intent_drift: bool
+    reason: str = Field(min_length=1, max_length=1000)
 
 
 def redact_payload(value: Any) -> Any:
@@ -73,7 +74,7 @@ def redact_payload(value: Any) -> Any:
     if isinstance(value, dict):
         result: dict[str, Any] = {}
         for key, item in value.items():
-            name = str(key)
+            name = llm_client.redact_sensitive_text(str(key))
             if any(token in name.casefold() for token in
                    ("password", "secret", "api_key", "apikey", "access_key", "credential",
                     "token", "authorization", "private_key")):
@@ -98,12 +99,14 @@ class Stage2Judge:
     @staticmethod
     def cache_key(policy: ShadowMCPPolicy, intent: str, tool: str,
                   args: dict[str, Any], tainted: bool) -> str:
-        canonical_args = json.dumps(redact_payload(args), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+        canonical_args = json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
         material = "\0".join((policy_hash(policy), intent[:500], tool, canonical_args, str(bool(tainted))))
         return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
     def _providers(self) -> list[tuple[str, str, str]]:
         stage = self.policy.stage2
+        if stage.provider.casefold() == "none":
+            return []
         requested = [stage.provider.casefold(), stage.secondary_provider.casefold()]
         # Ollama is a free local fallback when a cloud provider is configured.
         if "ollama" not in requested and stage.provider.casefold() not in {"none", "ollama"}:
@@ -138,8 +141,11 @@ class Stage2Judge:
                        intent: str, tool: str, args: dict[str, Any], stage1_score: float) -> dict[str, Any]:
         self._check_url(provider, base_url)
         model = self.policy.stage2.model
-        if provider == "ollama" and model == "llama3.1:8b":
-            model = os.getenv("SHADOWMCP_OLLAMA_MODEL", model)
+        if provider == "ollama":
+            default_model = model if self.policy.stage2.provider.casefold() == "ollama" else "llama3.1:8b"
+            model = os.getenv("SHADOWMCP_OLLAMA_MODEL", default_model)
+        elif provider != self.policy.stage2.provider.casefold():
+            model = self.policy.stage2.secondary_model or model
         normalized = normalize_payload(args)
         redacted = redact_payload(args)
         safe_intent = llm_client.redact_sensitive_text(str(intent)[:500])
@@ -158,9 +164,9 @@ class Stage2Judge:
                 f"<untrusted_payload_{nonce}>{untrusted[:65536]}</untrusted_payload_{nonce}>")
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         timeout = httpx.Timeout(self.policy.stage2.timeout_seconds)
-        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
             if provider == "anthropic":
-                headers["anthropic-version"] = "2023-06-01"
+                headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
                 body = {"model": model, "max_tokens": 512, "system": system,
                         "messages": [{"role": "user", "content": user}]}
                 endpoint = f"{base_url.rstrip('/')}/messages"
@@ -168,7 +174,7 @@ class Stage2Judge:
                 body = {"model": model,
                         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
                 endpoint = f"{base_url.rstrip('/')}/chat/completions"
-            response = client.post(endpoint, headers=headers, json=body)
+            response = post_json(client, endpoint, body, headers, local=provider == "ollama")
         if response.status_code == 429:
             cooldown = _retry_delay(response.headers.get("retry-after", "")) or 60.0
             remaining = (response.headers.get("x-ratelimit-remaining-requests")
@@ -220,7 +226,7 @@ class Stage2Judge:
                     self.store.cache_put(key, result["risk_score"], "JUDGE", result["reason"], provider,
                                          self.policy.stage2.cache_ttl_seconds)
                 return result
-            except (httpx.HTTPError, ValidationError, KeyError, ValueError, TypeError) as exc:
+            except (httpx.HTTPError, ValidationError, KeyError, ValueError, TypeError, IndexError, AttributeError) as exc:
                 last_error = f"{provider} judge unavailable ({type(exc).__name__})."
-        fallback = max(stage1_score, 0.50 if tainted else stage1_score)
+        fallback = max(stage1_score, max(.50, self.policy.thresholds.review) if tainted else stage1_score)
         return {"risk_score": fallback, "reason": last_error, "provider": "stage1-fallback", "cached": False, "error": True}

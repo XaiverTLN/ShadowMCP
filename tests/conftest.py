@@ -29,11 +29,5 @@ def _close_facade_store():
         core._STATE_STORE = None
 
 
-def pytest_runtest_logreport(report):
-    if report.failed and os.environ.get("GITHUB_ACTIONS"):
-        # Report the test and assertion location without publishing locals.
-        crash = getattr(report.longrepr, "reprcrash", None)
-        print(f"::error::{report.nodeid} line {getattr(crash, 'lineno', '?')}")
-
 for _name in ("GROQ_API_KEY", "GEMINI_API_KEY", "SHADOWMCP_REQUIRE_BYOK"):
     os.environ[_name] = ""

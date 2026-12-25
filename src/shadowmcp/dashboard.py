@@ -21,12 +21,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     forwarded_args = list(sys.argv[1:] if argv is None else argv)
+    if any(arg.casefold().startswith(("--server.address", "--server.enablecors", "--server.enablexsrfprotection"))
+           for arg in forwarded_args):
+        raise ValueError("The demo dashboard requires loopback, CORS and XSRF protection")
     command_prefix = [
         sys.executable, "-m", "streamlit", "run",
     ]
     streamlit_options = [
         "--server.address=127.0.0.1",
         "--server.enableStaticServing=true",
+        "--server.enableCORS=true",
+        "--server.enableXsrfProtection=true",
         "--client.toolbarMode=viewer",
     ]
     # Keep the package immutable; Streamlit expects static assets next to its script.

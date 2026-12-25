@@ -18,11 +18,11 @@ from pathlib import Path
 from .policy import PolicyManager, policy_hash, write_policy
 from .storage import SQLiteStore, default_state_dir
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 
 def _default_policy_path() -> Path:
-    return default_state_dir() / "shadowmcp.yaml"
+    return Path(os.getenv("SHADOWMCP_POLICY") or default_state_dir() / "shadowmcp.yaml").expanduser()
 
 
 def _print_json(value: object) -> None:
@@ -88,6 +88,7 @@ def _build_parser() -> argparse.ArgumentParser:
     commands.add_parser("self-test", help="check local policy, audit, safe, hijack, and rug-pull paths")
     benchmark = commands.add_parser("benchmark", help="measure local Stage 0 and Stage 1 latency")
     benchmark.add_argument("--iterations", type=int, default=5000)
+    commands.add_parser("ui", help="launch the authenticated local operator console")
     commands.add_parser("dashboard", help="launch the Streamlit SOC demo dashboard")
     commands.add_parser("nicegui-dashboard", help="launch the NiceGUI local operator console")
     commands.add_parser("desktop", help="launch the native NiceGUI desktop window (desktop extra)")
@@ -113,7 +114,8 @@ def _build_parser() -> argparse.ArgumentParser:
     validate.add_argument("path", nargs="?", type=Path, default=_default_policy_path())
     policy_test = policy_commands.add_parser("test", help="inspect one JSON tool call without SQLite or server I/O")
     policy_test.add_argument("--path", type=Path, default=_default_policy_path())
-    policy_test.add_argument("--intent", required=True)
+    policy_test.add_argument("--intent", default="Use the requested tool")
+    policy_test.add_argument("--tainted", action="store_true")
     policy_test.add_argument("--tool", required=True)
     policy_test.add_argument("--args", required=True, help="JSON object of tool arguments")
 
@@ -139,11 +141,14 @@ def _build_parser() -> argparse.ArgumentParser:
     baseline_list = baseline_commands.add_parser("list")
     baseline_list.add_argument("--server-id", default=None)
     ratify = baseline_commands.add_parser("ratify")
-    ratify.add_argument("tool_name")
+    ratify.add_argument("tool_name", nargs="*")
+    ratify.add_argument("--domain", action="append", default=[])
     ratify.add_argument("--server-id", required=True)
     forget = baseline_commands.add_parser("forget")
     forget.add_argument("tool_name")
     forget.add_argument("--server-id", required=True)
+
+    baseline_commands.add_parser("domains")
 
     config = commands.add_parser("config", help="manage provider credentials without writing secrets to disk")
     config_commands = config.add_subparsers(dest="config_command", required=True)
@@ -156,7 +161,8 @@ def _build_parser() -> argparse.ArgumentParser:
     logs = commands.add_parser("logs", help="read redacted local event records")
     logs.add_argument("--follow", action="store_true")
     logs.add_argument("--limit", type=int, default=100)
-    logs.add_argument("--interval", type=float, default=1.0)
+    logs.add_argument("--interval", type=float, default=.25)
+    logs.add_argument("--tier", choices=["SAFE", "REVIEW", "HONEYPOT"])
 
     quarantine = commands.add_parser("quarantine", help="read or change the persistent global kill switch")
     quarantine.add_argument("action", choices=("status", "enable", "release"), default="status", nargs="?")
@@ -174,7 +180,7 @@ def _client_config_path(client: str) -> Path:
         return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
     if client == "cursor":
         return Path.home() / ".cursor" / "mcp.json"
-    return Path.cwd() / ".mcp.json"
+    return Path.cwd() / ".vscode" / "mcp.json"
 
 
 def _init_client(client: str, target: Path, server_name: str, command: list[str]) -> None:
@@ -195,6 +201,8 @@ def _init_client(client: str, target: Path, server_name: str, command: list[str]
             raise ValueError("client configuration root must be a JSON object")
         current = parsed
     key = "mcpServers"
+    if client == "vscode" and ("servers" in current or ("mcpServers" not in current and target.name != ".mcp.json")):
+        key = "servers"
     servers = current.setdefault(key, {})
     if not isinstance(servers, dict):
         raise ValueError(f"client configuration field {key} must be an object")
@@ -221,20 +229,23 @@ def _init_client(client: str, target: Path, server_name: str, command: list[str]
     print(f"Added {server_name} to {target}; review and restart the client to activate it.")
 
 
-def _export_records(records: list[dict[str, object]], format_name: str) -> str:
-    events = [row.get("event", {}) for row in records]
+def _export_records(records: list[dict[str, object]], format_name: str, chain: dict | None = None) -> str:
+    status = "UNCHECKED" if chain is None else "VALID" if chain.get("valid") else "TAMPERED"
+    events = [{"chain_status": status, **row} for row in records]
     if format_name == "jsonl":
         return "".join(json.dumps(item, ensure_ascii=False, separators=(",", ":"), default=str) + "\n"
                        for item in events)
     if format_name == "csv":
         output = io.StringIO(newline="")
-        fields = ("seq", "event_id", "timestamp", "event_type", "tool_name", "risk_score",
+        fields = ("chain_status", "seq", "session_id", "prev_hash", "entry_hash", "event_id", "timestamp", "event_type", "tool_name", "risk_score",
                   "governance_tier", "action_taken", "event_json")
         writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         for row in records:
             event = row.get("event", {})
-            writer.writerow({**row, "event_json": json.dumps(event, ensure_ascii=False, default=str)})
+            clean = {key: ("'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")) else value)
+                     for key, value in row.items()}
+            writer.writerow({**clean, "chain_status": status, "event_json": json.dumps(event, ensure_ascii=False, default=str)})
         return output.getvalue()
     body = "\n".join(f"<tr><td>{html.escape(str(row.get('seq', '')))}</td>"
                      f"<td>{html.escape(str(row.get('timestamp', '')))}</td>"
@@ -247,41 +258,31 @@ def _export_records(records: list[dict[str, object]], format_name: str) -> str:
             "<title>ShadowMCP audit export</title><style>body{font:14px system-ui;margin:2rem}"
             "table{border-collapse:collapse;width:100%}td,th{border:1px solid #aaa;padding:.5rem;vertical-align:top}"
             "pre{white-space:pre-wrap;word-break:break-word}</style><h1>ShadowMCP audit export</h1>"
+            f"<p>Audit chain {status} · {len(records)} exported records</p>"
             "<table><thead><tr><th>Seq</th><th>Time</th><th>Tool</th><th>Decision</th><th>Redacted event</th>"
             f"</tr></thead><tbody>{body}</tbody></table></html>\n")
 
 
-def _policy_dry_run(path: Path, intent: str, tool: str, raw_args: str) -> dict[str, object]:
-    from .normalizer import normalize_payload
-    from .rules import inspect_tool_call
+def _policy_dry_run(path: Path, intent: str, tool: str, raw_args: str, tainted: bool = False) -> dict:
+    from .engine import dry_run
 
-    manager = PolicyManager(path)
     arguments = json.loads(raw_args)
     if not isinstance(arguments, dict):
         raise ValueError("--args must decode to a JSON object")
-    patterns = [{**item.model_dump(), "_compiled": __import__("re").compile(item.regex)}
-                for item in manager.policy.custom_deny_patterns]
-    result = inspect_tool_call(intent, tool, arguments,
-                               allowlisted_tools=manager.policy.allowlisted_tools,
-                               allowlisted_domains=manager.policy.allowlisted_domains,
-                               custom_patterns=patterns)
-    normalized = normalize_payload(arguments)
-    if normalized.truncated:
-        result["risk_score"] = 1.0
-        result["reasons"].append("payload exceeds inspection bounds")
-    risk = min(1.0, max(0.0, float(result["risk_score"])))
-    threshold = manager.policy.thresholds
-    return {"dry_run": True, "risk_score": risk,
-            "decision": "HONEYPOT" if risk >= threshold.honeypot else "REVIEW" if risk >= threshold.review else "SAFE",
-            "reasons": result["reasons"], "stage_triggered": result["stage_triggered"],
-            "policy_hash": policy_hash(manager.policy), "stage2": "not called in zero-I/O dry-run",
-            "sqlite_writes": 0, "protected_server_calls": 0}
+    return dry_run(PolicyManager(path).policy, intent, tool, arguments, tainted)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     # Keep the dedicated proxy parser authoritative, including its `--wrap -- ...`
     # argv handling and repeatable environment pass-through options.
+    if args and args[0] == "ui":
+        from .nicegui_dashboard import main as ui_main
+        return ui_main(args[1:])
+    if args[:2] == ["init", "--client"] and len(args) >= 3:
+        args = ["init", "client", "claude" if args[2] == "claude-desktop" else args[2], *args[3:]]
+        if "--wrap" in args:
+            args[args.index("--wrap")] = "--server-command"
     if args and args[0] == "proxy":
         from .proxy import main as proxy_main
         return proxy_main(args[1:])
@@ -312,6 +313,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         from .benchmark import main as benchmark_main
         return benchmark_main(["--iterations", str(options.iterations)])
 
+    store: SQLiteStore | None = None
     try:
         if options.command == "init" and options.init_command == "policy":
             target = options.path.expanduser()
@@ -339,7 +341,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                          "mode": manager.policy.mode, "provider": manager.policy.stage2.provider})
             return 0
         if options.command == "policy" and options.policy_command == "test":
-            _print_json(_policy_dry_run(options.path, options.intent, options.tool, options.args))
+            _print_json(_policy_dry_run(options.path, options.intent, options.tool, options.args, options.tainted))
             return 0
 
         if options.command == "config" and options.config_command == "set-key":
@@ -362,11 +364,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0 if result.get("valid") else 2
         if options.command == "audit" and options.audit_command == "export":
             records = store.get_events(after_seq=max(0, options.after_seq), limit=options.limit)
-            output = _export_records(records, options.format)
+            chain = store.verify_hash_chain()
+            output = _export_records(records, options.format, chain)
             if options.output:
                 target = options.output.expanduser()
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(output, encoding="utf-8")
+                fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+                    handle.write(output)
                 print(f"Exported {len(records)} redacted event records to {target}")
             else:
                 sys.stdout.write(output)
@@ -383,15 +388,32 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Approved pin: {options.server_id}/{options.tool_name}")
             return 0
         if options.command == "baseline":
+            if options.baseline_command == "domains":
+                _print_json(store.observed_domains())
+                return 0
             if options.baseline_command == "list":
                 _print_json(store.list_pins(options.server_id))
                 return 0
             if options.baseline_command == "ratify":
                 from .pinning import approve_pin
-                if not approve_pin(store, options.server_id, options.tool_name):
-                    print("No stored baseline matched that server and tool.", file=sys.stderr)
-                    return 2
-                print(f"Ratified baseline: {options.server_id}/{options.tool_name}")
+                known = {row["domain"] for row in store.observed_domains() if row["server"] == options.server_id}
+                if not options.tool_name and not options.domain:
+                    raise ValueError("Specify tool names or observed --domain values")
+                if set(options.domain) - known:
+                    raise ValueError("Unknown domain for this server")
+                pins = {pin["tool_name"]: pin["canonical_hash"] for pin in store.list_pins(options.server_id)}
+                if set(options.tool_name) - pins.keys():
+                    raise ValueError("Unknown tool for this server")
+                for name in options.tool_name:
+                    if not approve_pin(store, options.server_id, name, pins[name]):
+                        raise ValueError("Baseline changed. Inspect the new hash before approving")
+                    print(f"Ratified baseline: {options.server_id}/{name}")
+                if options.domain:
+                    path = _default_policy_path()
+                    policy = PolicyManager(path).policy
+                    policy.allowlisted_domains = sorted(set(policy.allowlisted_domains + options.domain))
+                    write_policy(path, policy)
+                    print("Updated shared policy domain allowlist")
                 return 0
             if options.baseline_command == "forget":
                 if not store.delete_pin(options.server_id, options.tool_name):
@@ -400,14 +422,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Forgot baseline: {options.server_id}/{options.tool_name}")
                 return 0
         if options.command == "logs":
-            records = store.get_events(limit=min(5000, max(1, options.limit)))
+            from .engine import HONEYPOT, REVIEW, SAFE
+            tier = {"SAFE": SAFE, "REVIEW": REVIEW, "HONEYPOT": HONEYPOT}.get(options.tier)
+            records = store.get_events(limit=options.limit, tier=tier, latest=True)
             cursor = max((int(row["seq"]) for row in records), default=0)
             for row in records:
                 print(json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=str), flush=True)
             if options.follow:
                 while True:
                     time.sleep(min(30.0, max(0.1, options.interval)))
-                    new_records = store.get_events(after_seq=cursor, limit=5000)
+                    new_records = store.get_events(after_seq=cursor, limit=5000, tier=tier)
                     for row in new_records:
                         print(json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=str), flush=True)
                         cursor = max(cursor, int(row["seq"]))
@@ -421,5 +445,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"shadowmcp: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
+    finally:
+        if store is not None:
+            store.close()
     parser.error("unsupported command")
     return 2

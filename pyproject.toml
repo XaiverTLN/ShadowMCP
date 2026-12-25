@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "shadowmcp"
-version = "1.0.0"
+version = "1.0.1"
 description = "MCP tool-call firewall with human review and active-deception routing"
 readme = "README.md"
 license = "MIT"
@@ -31,6 +31,7 @@ dependencies = [
     "PyYAML>=6.0",
     "httpx>=0.27",
     "keyring>=25.0",
+    "regex>=2024.11.6",
 ]
 
 [project.urls]
@@ -40,13 +41,14 @@ Issues = "https://github.com/XaiverTLN/ShadowMCP/issues"
 Changelog = "https://github.com/XaiverTLN/ShadowMCP/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-ui = ["streamlit>=1.38", "plotly>=5.22", "pandas>=2.2", "openai>=1.0", "python-dotenv>=1.0", "nicegui>=2.0"]
-desktop = ["nicegui>=2.0", "pywebview>=5.1", "pystray>=0.19"]
+console = ["nicegui>=3.6,<5"]
+ui = ["streamlit>=1.38", "plotly>=5.22", "pandas>=2.2", "openai>=1.0", "python-dotenv>=1.0", "nicegui>=3.6,<5"]
+desktop = ["nicegui>=3.6,<5", "pywebview>=5.1", "pystray>=0.19"]
 adk = ["google-adk>=0.1"]
-dev = ["pytest>=8.2", "pytest-cov>=5.0", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11", "types-PyYAML", "pandas-stubs>=2.2", "bandit>=1.7", "pip-audit>=2.7"]
+dev = ["mcp>=1.10,<2", "build>=1.2", "pytest>=8.2", "pytest-cov>=5.0", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11", "types-PyYAML", "pandas-stubs>=2.2", "bandit>=1.7", "pip-audit>=2.7"]
 all = [
     "streamlit>=1.38", "plotly>=5.22", "pandas>=2.2", "openai>=1.0", "python-dotenv>=1.0",
-    "nicegui>=2.0", "pywebview>=5.1", "pystray>=0.19", "google-adk>=0.1",
+    "nicegui>=3.6,<5", "pywebview>=5.1", "pystray>=0.19", "google-adk>=0.1",
 ]
 
 [project.scripts]

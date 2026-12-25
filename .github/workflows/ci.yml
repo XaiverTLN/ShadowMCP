@@ -31,7 +31,21 @@ jobs:
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install -e ".[ui,desktop,dev]"
       - name: Run tests
-        run: python -m pytest tests -q
+        run: python -m pytest tests -q --junitxml=checks.xml
+      - name: Identify failed assertions without recording inputs
+        if: failure()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          if Path('checks.xml').exists():
+              for test in ET.parse('checks.xml').iter("testcase"):
+                  for error in test:
+                      if error.tag in ("failure","error"):
+                          message = error.get("message", "")[:140].splitlines()
+                          print("::error::", test.get("name"), message[0] if message else error.tag)
+          PY
 
   static-and-package:
     runs-on: ubuntu-latest
@@ -53,14 +67,18 @@ jobs:
         run: mypy src
       - name: Bandit
         run: bandit -q -r src
-      - name: Dependency audit
-        run: pip-audit --skip-editable --progress-spinner off
+      - name: Reproduce benchmark
+        run: python benchmarks/run_benchmark.py
       - name: Build distributions
         run: python -m build
       - name: Verify wheel in a clean environment
         run: |
           python -m venv "$RUNNER_TEMP/check"
-          "$RUNNER_TEMP/check/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/check/bin/python" -m pip install --upgrade pip setuptools wheel
+          "$RUNNER_TEMP/check/bin/python" -m pip install "$(ls dist/*.whl)[console]"
+          "$RUNNER_TEMP/check/bin/python" -m pip check
+          site=$("$RUNNER_TEMP/check/bin/python" -c "import site; print(site.getsitepackages()[0])")
+          pip-audit --path "$site" --progress-spinner off
           cd "$RUNNER_TEMP"
           check/bin/shadowmcp self-test
           check/bin/shadowmcp proxy --help

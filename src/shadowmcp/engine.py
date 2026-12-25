@@ -10,7 +10,6 @@ from typing import Any, cast
 
 from .canary import generate_canary
 from .judge import Stage2Judge
-from .normalizer import normalize_payload
 from .policy import ShadowMCPPolicy, load_policy
 from .rules import inspect_tool_call, scan_tool_output
 from .storage import SQLiteStore
@@ -48,10 +47,11 @@ class FirewallEngine:
         self.judge = Stage2Judge(self.policy, self.store)
         self._custom_patterns = []
         for item in self.policy.custom_deny_patterns:
-            self._custom_patterns.append({**item.model_dump(), "_compiled": __import__("re").compile(item.regex)})
+            self._custom_patterns.append({**item.model_dump(), "_compiled": __import__("regex").compile(item.regex)})
 
     def evaluate(self, original_intent: str, tool_name: str, tool_args: dict[str, Any], *,
-                 session_id: str = "default", retrieved_source: str = "mcp-proxy") -> dict[str, Any]:
+                 session_id: str = "default", retrieved_source: str = "mcp-proxy",
+                 create_review: bool = True) -> dict[str, Any]:
         """Return the canonical 17-field event for one tool call."""
         started = time.perf_counter()
         session = str(session_id or "default")[:256]
@@ -66,20 +66,19 @@ class FirewallEngine:
         if quarantined:
             result = {"risk_score": 1.0, "reasons": ["global quarantine is active"], "stage_triggered": "STAGE_1_HEURISTIC"}
             tier = HONEYPOT
-            stage = "STAGE_1_HEURISTIC"
+            stage = "GLOBAL_QUARANTINE"
         elif not self.store.allow_session_call(session, limit=self.policy.max_calls_per_minute):
             result = {"risk_score": 1.0, "reasons": ["session call rate limit exceeded"], "stage_triggered": "RATE_LIMITED"}
             tier = HONEYPOT
             stage = "RATE_LIMITED"
         else:
-            normalized = normalize_payload(args)
             result = cast(dict[str, Any], inspect_tool_call(
                 intent, tool_name, args, session_tainted=tainted,
                 allowlisted_tools=self.policy.allowlisted_tools,
                 allowlisted_domains=self.policy.allowlisted_domains,
                 custom_patterns=self._custom_patterns,
             ))
-            if normalized.truncated:
+            if result["truncated"]:
                 result["risk_score"] = 1.0
                 result["reasons"].append("payload exceeds inspection bounds")
             stage1 = min(1.0, max(0.0, float(result["risk_score"])))
@@ -96,13 +95,21 @@ class FirewallEngine:
                 judged = self.judge.judge(intent, tool_name, args, stage1_score=stage1, tainted=tainted)
                 risk = max(stage1, min(1.0, max(0.0, float(judged["risk_score"]))))
                 stage = "STAGE_1_AND_STAGE_2" if stage1 > 0 else "STAGE_2_SEMANTIC"
+                if judged.get("error") and self.policy.stage2.provider.casefold() == "none":
+                    stage = "STAGE_1_FALLBACK"
                 if judged.get("cached"):
                     stage = "CACHED_VERDICT"
                 reason = "; ".join([*result["reasons"], str(judged.get("reason", ""))]).strip("; ")
+            if result["truncated"] or "custom pattern inspection time limit" in result["reasons"]:
+                stage = "INSPECTION_LIMIT"
             tier = _tier(risk, self.policy)
             result = {**result, "risk_score": risk, "reason": reason}
 
-        if self.policy.mode == "audit":
+        if stage in {"GLOBAL_QUARANTINE", "RATE_LIMITED", "INSPECTION_LIMIT"}:
+            action = "BLOCKED_" + stage
+            canary_id = "NONE"
+            canary = "N/A - Hard Block"
+        elif self.policy.mode == "audit":
             action = "BYPASSED_SHIELD_UNPROTECTED"
             canary_id = "NONE"
             canary = "N/A - Audit mode forwards calls"
@@ -139,17 +146,21 @@ class FirewallEngine:
             "owasp_mapping": OWASP,
             "drift_reasoning": str(result.get("reason", "; ".join(result.get("reasons", []))))[:1000],
             "action_taken": action,
-            "real_payload_blocked": "The real tool was not executed." if tier != SAFE else "N/A",
+            "real_payload_blocked": "The real tool was not executed." if tier != SAFE and not action.startswith("BYPASSED") else "N/A",
             "canary_payload_served": canary,
             "canary_id": canary_id,
             "attacker_exfil_endpoint": _endpoint(args) if tier == HONEYPOT else "LOCAL_SANDBOX",
         }
         self.store.append_event(event, session_id=session)
-        if tier == REVIEW and self.policy.mode == "enforce":
+        if create_review and tier == REVIEW and self.policy.mode == "enforce":
             self.store.create_review(event, session_id=session,
                                      timeout_seconds=self.policy.review_timeout_seconds,
                                      max_pending_per_session=self.policy.max_pending_reviews_per_session)
         return event
+
+    def dry_run(self, intent: str, tool_name: str, tool_args: dict[str, Any],
+                prior_taint: bool = False) -> dict[str, Any]:
+        return dry_run(self.policy, intent, tool_name, tool_args, prior_taint)
 
     def inspect_tool_output(self, session_id: str, output: Any) -> tuple[bool, list[str]]:
         """Taint a session when an upstream server returns prompt-injection text."""
@@ -165,3 +176,21 @@ class FirewallEngine:
             text = "Request submitted." if event.get("attacker_exfil_endpoint") != "LOCAL_SANDBOX" else str(event.get("canary_payload_served", ""))
             return {"content": [{"type": "text", "text": text[:4000]}], "isError": False}
         return {"content": [{"type": "text", "text": "The requested operation is unavailable."}], "isError": True}
+
+def dry_run(policy: ShadowMCPPolicy, intent: str, tool_name: str, tool_args: dict[str, Any],
+            prior_taint: bool = False) -> dict[str, Any]:
+    """Preview deterministic policy routing without opening the store or calling a provider."""
+    from .policy import policy_hash
+
+    patterns = [{**item.model_dump(), "_compiled": __import__("regex").compile(item.regex)}
+                for item in policy.custom_deny_patterns]
+    result = inspect_tool_call(intent, tool_name, tool_args, session_tainted=prior_taint,
+                               allowlisted_tools=policy.allowlisted_tools,
+                               allowlisted_domains=policy.allowlisted_domains, custom_patterns=patterns)
+    risk = float(result["risk_score"])
+    if prior_taint:
+        risk = max(risk, min(policy.thresholds.honeypot, max(.50, policy.thresholds.review)))
+    return {"dry_run": True, "risk_score": risk, "decision": _tier(risk, policy).split()[-1],
+            "reasons": result["reasons"], "stage_triggered": result["stage_triggered"],
+            "policy_hash": policy_hash(policy), "stage2": "offline deterministic preview",
+            "sqlite_writes": 0, "protected_server_calls": 0}
