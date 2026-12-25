@@ -1145,7 +1145,9 @@ def export_protected_mcp_config(
     if not resolved_server:
         candidate = Path(command_argv[0]).expanduser()
         if candidate.is_absolute() and candidate.is_file():
-            resolved_server = str(candidate.resolve())
+            # A virtual environment's Python can be a symlink to a different
+            # interpreter. Keep the selected environment in the exported argv.
+            resolved_server = str(candidate)
         else:
             raise FileNotFoundError(f"Cannot find upstream executable: {command_argv[0]}")
     proxy_executable = shutil.which("shadowmcp-proxy")

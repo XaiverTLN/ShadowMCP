@@ -23,9 +23,13 @@ jobs:
           python-version: "3.11"
       - name: Install package and audit tools
         run: |
-          python -m pip install --upgrade pip build
-          python -m pip install ".[ui,dev]"
+          python -m pip install --upgrade pip build setuptools wheel
+          python -m pip install -e ".[ui,dev]"
       - name: Audit installed dependencies
-        run: pip-audit --skip-editable --progress-spinner off
+        run: |
+          pip-audit --skip-editable --progress-spinner off --format json --output audit.json || {
+            python -c "import json; [print('::error::',d['name'],d['version'],v['id'],v['fix_versions']) for d in json.load(open('audit.json'))['dependencies'] for v in d.get('vulns', [])]"
+            exit 1
+          }
       - name: Build wheel and source archive
         run: python -m build

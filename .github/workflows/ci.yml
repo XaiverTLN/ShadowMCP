@@ -28,7 +28,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install package and UI test dependencies
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip setuptools wheel
           python -m pip install -e ".[ui,desktop,dev]"
       - name: Run tests
         run: python -m pytest tests -q
@@ -57,3 +57,10 @@ jobs:
         run: pip-audit --skip-editable --progress-spinner off
       - name: Build distributions
         run: python -m build
+      - name: Verify wheel in a clean environment
+        run: |
+          python -m venv "$RUNNER_TEMP/check"
+          "$RUNNER_TEMP/check/bin/python" -m pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          check/bin/shadowmcp self-test
+          check/bin/shadowmcp proxy --help
