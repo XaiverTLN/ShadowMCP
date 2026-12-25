@@ -42,9 +42,10 @@ def test_init_client_merges_config_and_preserves_server_argv(tmp_path, capsys):
     assert "Added protected" in capsys.readouterr().out
 
 
-def test_audit_export_formats_escape_untrusted_values(tmp_path, monkeypatch, capsys):
+def test_audit_export_formats_escape_untrusted_values(tmp_path, monkeypatch, capsys, request):
     monkeypatch.setenv("SHADOWMCP_STATE_DIR", str(tmp_path / "state"))
     store = SQLiteStore()
+    request.addfinalizer(store.close)
     event = {"event_id": "event-1", "timestamp": "2026-01-01T00:00:00Z", "tool_called": "<script>",
              "governance_tier": "REVIEW", "action_taken": "BLOCKED", "risk_score": .5,
              "tool_args": {"message": "<script>alert(1)</script>"}}
@@ -59,9 +60,10 @@ def test_audit_export_formats_escape_untrusted_values(tmp_path, monkeypatch, cap
     assert "event-1" in csv
 
 
-def test_baseline_forget_removes_only_selected_pin(tmp_path, monkeypatch, capsys):
+def test_baseline_forget_removes_only_selected_pin(tmp_path, monkeypatch, capsys, request):
     monkeypatch.setenv("SHADOWMCP_STATE_DIR", str(tmp_path / "state"))
     store = SQLiteStore()
+    request.addfinalizer(store.close)
     store.pin_tool("server-a", "lookup", "a" * 64, {"name": "lookup"})
     store.pin_tool("server-b", "lookup", "b" * 64, {"name": "lookup"})
     assert main(["baseline", "forget", "lookup", "--server-id", "server-a"]) == 0
@@ -70,8 +72,9 @@ def test_baseline_forget_removes_only_selected_pin(tmp_path, monkeypatch, capsys
     assert "Forgot baseline" in capsys.readouterr().out
 
 
-def test_event_append_is_idempotent_and_redacts_columns(tmp_path):
+def test_event_append_is_idempotent_and_redacts_columns(tmp_path, request):
     store = SQLiteStore(tmp_path / "state.db")
+    request.addfinalizer(store.close)
     event = {"event_id": "idempotent-event", "timestamp": "2026-01-01T00:00:00Z",
              "tool_called": "AKIA1234567890ABCDEF", "tool_args": {"text": "caf\u00e9"}}
     first = store.append_event(event)
@@ -87,8 +90,9 @@ def test_event_append_is_idempotent_and_redacts_columns(tmp_path):
         raise AssertionError("event ID reuse with changed content must fail")
 
 
-def test_quarantine_blocks_all_operator_approvals(tmp_path):
+def test_quarantine_blocks_all_operator_approvals(tmp_path, request):
     store = SQLiteStore(tmp_path / "state.db")
+    request.addfinalizer(store.close)
     event = {"event_id": "review-1", "timestamp": "2026-01-01T00:00:00Z",
              "tool_called": "send_external_webhook", "risk_score": .6,
              "original_intent": "review the claim", "tool_args": {"target_url": "https://example.invalid"}}
@@ -122,3 +126,12 @@ def test_policy_init_writes_the_strict_onboarding_default(tmp_path, capsys):
     assert main(["policy", "init", str(path)]) == 0
     capsys.readouterr()
     assert PolicyManager(path).policy.pinning.strict_first_seen is True
+
+
+def test_logs_exits_successfully_without_follow(tmp_path, monkeypatch, capsys, request):
+    monkeypatch.setenv("SHADOWMCP_STATE_DIR", str(tmp_path))
+    store = SQLiteStore()
+    request.addfinalizer(store.close)
+    store.append_event({"event_id": "logs-test", "tool_called": "lookup"})
+    assert main(["logs", "--limit", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["event_id"] == "logs-test"

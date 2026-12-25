@@ -140,21 +140,38 @@ class SQLiteStore:
         for suffix in ("", "-wal", "-shm", "-journal"):
             _refuse_symlink(Path(str(self.path) + suffix))
         if os.name == "posix":
-            fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            # Closing any unrelated descriptor for an open database releases
+            # this process's POSIX record locks, including SQLite's own locks.
+            # Reserve new files exclusively. Never reopen an existing DB here.
             try:
-                if os.fstat(fd).st_nlink != 1:
-                    raise OSError("Refusing hard-linked state file")
-                os.fchmod(fd, 0o600)
-            finally:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            except FileExistsError:
+                info = self.path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise OSError("Refusing non-regular or hard-linked state file") from None
+                if stat.S_IMODE(info.st_mode) != 0o600:
+                    os.chmod(self.path, 0o600)
+            else:
                 os.close(fd)
         conn = sqlite3.connect(str(self.path), timeout=5.0, isolation_level=None,
                                check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=NORMAL;")
-        conn.execute("PRAGMA busy_timeout=5000;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=5000;")
+            for attempt in range(5):
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL;")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc).casefold() or attempt == 4:
+                        raise
+                    time.sleep(0.05 * (2 ** attempt))
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            return conn
+        except BaseException:
+            conn.close()
+            raise
 
     @contextlib.contextmanager
     def _reader(self) -> Iterator[sqlite3.Connection]:

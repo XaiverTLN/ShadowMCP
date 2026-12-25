@@ -427,14 +427,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             records = store.get_events(limit=options.limit, tier=tier, latest=True)
             cursor = max((int(row["seq"]) for row in records), default=0)
             for row in records:
-                print(json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=str), flush=True)
+                print(json.dumps(row, ensure_ascii=True, separators=(",", ":"), default=str), flush=True)
             if options.follow:
                 while True:
                     time.sleep(min(30.0, max(0.1, options.interval)))
                     new_records = store.get_events(after_seq=cursor, limit=5000, tier=tier)
                     for row in new_records:
-                        print(json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=str), flush=True)
+                        print(json.dumps(row, ensure_ascii=True, separators=(",", ":"), default=str), flush=True)
                         cursor = max(cursor, int(row["seq"]))
+            return 0
         if options.command == "quarantine":
             if options.action == "enable":
                 store.set_flag("server_quarantined", True)

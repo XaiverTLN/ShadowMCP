@@ -140,7 +140,7 @@ def test_non_object_tool_arguments_are_rejected(session):
     assert "search_knowledge_base" not in session.executed()
 
 
-def test_oversized_tool_call_is_audited_and_never_forwarded(tmp_path):
+def test_oversized_tool_call_is_audited_and_never_forwarded(tmp_path, request):
     s = Session(tmp_path)
     try:
         s.request("initialize")
@@ -150,6 +150,7 @@ def test_oversized_tool_call_is_audited_and_never_forwarded(tmp_path):
         from shadowmcp.storage import SQLiteStore
 
         store = SQLiteStore(tmp_path / ".shadowmcp" / "state.db")
+        request.addfinalizer(store.close)
         event_rows = store.get_events(limit=100)
         assert any(row["event"]["stage_triggered"] == "OVERSIZED_CALL" for row in event_rows)
         assert all("x" * 1000 not in json.dumps(row["event"]) for row in event_rows)
@@ -204,7 +205,7 @@ def test_meta_intent_and_event_log(tmp_path, request):
     assert all(r["origin"] == "mcp-proxy" and len(r["event"]) == 17 for r in records)
 
 
-def test_manifest_drift_is_blocked(tmp_path):
+def test_manifest_drift_is_blocked(tmp_path, request):
     s = Session(tmp_path, extra_env={"FAKE_MCP_DRIFT": "1"})
     try:
         s.request("initialize")
@@ -214,6 +215,7 @@ def test_manifest_drift_is_blocked(tmp_path):
         assert drifted["error"]["message"] == "The requested operation is unavailable."
         from shadowmcp.storage import SQLiteStore
         store = SQLiteStore(tmp_path / ".shadowmcp" / "state.db")
+        request.addfinalizer(store.close)
         drift_records = [row["event"] for row in store.get_events(limit=50)
                          if row["event"].get("stage_triggered") == "RUG_PULL_DETECTED"]
         assert drift_records
@@ -225,7 +227,7 @@ def test_manifest_drift_is_blocked(tmp_path):
         s.close()
 
 
-def test_strict_first_seen_tools_are_withheld_until_baseline_ratification(tmp_path, monkeypatch, capsys):
+def test_strict_first_seen_tools_are_withheld_until_baseline_ratification(tmp_path, monkeypatch, capsys, request):
     state_dir = tmp_path / ".shadowmcp"
     monkeypatch.setenv("SHADOWMCP_STATE_DIR", str(state_dir))
     policy = tmp_path / "strict-policy.yaml"
@@ -243,6 +245,7 @@ def test_strict_first_seen_tools_are_withheld_until_baseline_ratification(tmp_pa
         from shadowmcp.storage import SQLiteStore
 
         store = SQLiteStore(state_dir / "state.db")
+        request.addfinalizer(store.close)
         pins = store.list_pins()
         assert len(pins) == 3 and all(pin["status"] == "PENDING" for pin in pins)
         search_pin = next(pin for pin in pins if pin["tool_name"] == "search_knowledge_base")
