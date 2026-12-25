@@ -42,9 +42,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from nicegui import app, ui
     except ImportError as exc:
         raise RuntimeError(
-            "NiceGUI is not installed. Install ShadowMCP with `pip install 'shadowmcp[ui]'`."
+            "NiceGUI is not installed. Install ShadowMCP with `pip install 'shadowmcp[console] @ git+https://github.com/XaiverTLN/ShadowMCP.git@main'`."
         ) from exc
 
+    from . import __version__
     state_path = default_state_dir()
     policy_path = Path(os.getenv("SHADOWMCP_POLICY") or state_path / "shadowmcp.yaml")
     store = SQLiteStore()
@@ -90,11 +91,16 @@ def main(argv: Sequence[str] | None = None) -> int:
           .q-table tbody td{font-size:14px}
           .q-table tbody tr:hover{background:#1f2937}
           .q-table td:nth-child(5){font-weight:bold}
+          .tier {padding:3px 7px;border-radius:6px;font-size:13px}
+          .tier.safe {color:#6ee7b7;background:#064e3b;border:1px solid #10b981}
+          .tier.review {color:#fde68a;background:#451a03;border:2px dashed #f59e0b}
+          .tier.block {color:#fecaca;background:#450a0a;border:3px double #ef4444}
           .q-table td:nth-child(6){white-space:normal;max-width:270px}
         </style>""")
         with ui.header().classes("bg-slate-950 items-center gap-4 border-b border-slate-700"):
             ui.icon("shield").classes("text-sky-300 text-3xl")
             ui.label("ShadowMCP").classes("text-xl font-bold")
+            ui.badge("v" + __version__).props("outline")
             mode = ui.badge()
             health = ui.label().classes("text-sm text-slate-300")
             ui.space()
@@ -123,6 +129,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     with ui.tab_panel("Risk"):
                         ui.label(event.get("stage_triggered", ""))
                         ui.label(event.get("drift_reasoning", ""))
+                        tainted = store.is_session_tainted(record["session_id"])
+                        ui.label("Session now flagged for sensitive content" if tainted else "Session currently clear")
                         ui.label(f"Session {record['session_id']} · {event.get('latency_ms', 0)} ms")
                     with ui.tab_panel("Arguments"):
                         ui.code(json.dumps(event.get("tool_args"), indent=2))
@@ -215,7 +223,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             with ui.tab_panels(tabs, value="Live events").classes("w-full"):
                 with ui.tab_panel("Live events"):
                     metrics = ui.label().classes("font-semibold text-lg")
-                    ui.label("Checks include credential paths, outbound destinations and tool definition changes.").classes("text-slate-300")
+                    with ui.row().classes("items-center gap-2"):
+                        for scope in ("Local stdio", "Credentials", "Outbound URLs", "Manifest changes", "SQLite WAL / 2 s"):
+                            ui.badge(scope).props("outline color=primary")
                     with ui.row().classes("items-center w-full"):
                         search = ui.input("Search tool or session").classes("grow")
                         filters = ui.toggle(["All", "Threats", "Review", "Safe"], value="All")
@@ -223,6 +233,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                                for k, label in (("when", "Time (UTC)"), ("session", "Session"), ("tool", "Tool"),
                                                 ("risk", "Risk"), ("tier", "Decision"), ("action", "Action"))]
                     table = ui.table(columns=columns, rows=[], row_key="seq", pagination=15).classes("w-full")
+                    table.add_slot("body-cell-tier", """
+                      <q-td :props="props">
+                        <span :class="['tier', props.row.severity]">{{ props.value }}</span>
+                      </q-td>""")
                     def click_row(e):
                         record = next((r for r in rows if r["seq"] == e.args[1]["seq"]), None)
                         if record:
@@ -250,7 +264,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                                          r["tool_name"] == pin["tool_name"] and r["event"].get("retrieved_source") == pin["server_id"]]
                                 if diffs:
                                     ui.label("Latest changes to the definition")
-                                    ui.code(json.dumps(diffs[0], indent=2))
+                                    with ui.grid(columns=2).classes("w-full gap-3"):
+                                        for side in ("old", "new"):
+                                            with ui.column().classes("min-w-0"):
+                                                ui.label("Previous" if side == "old" else "Proposed")
+                                                ui.code(json.dumps({k: change.get(side) for k, change in diffs[0].items()
+                                                                    if isinstance(change, dict)}, indent=2))
                                 if pin["status"] != "APPROVED":
                                     ui.button("Approve this definition", on_click=lambda p=pin: ratify(p)).props("outline")
                     pins_panel()
@@ -272,6 +291,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                     with ui.row():
                         for fmt in ("jsonl", "csv", "html"):
                             ui.button(fmt.upper(), on_click=lambda f=fmt: export(f)).props("outline")
+                    ui.label("Provider status").classes("text-xl font-semibold")
+                    provider_status = ui.label("Checking local availability")
+                    async def probe():
+                        from nicegui import run
+
+                        from .judge import local_models
+                        from .keyring_store import get_key
+                        provider = configuration.policy.stage2.provider.casefold()
+                        models = await run.io_bound(local_models)
+                        info = "Stage 2 disabled" if provider == "none" else f"Selected provider {provider}"
+                        if provider not in {"none", "ollama"}:
+                            source = (await run.io_bound(get_key, provider))[1]
+                            info += f" / credential source {source} / remote access untested"
+                        info += " / Ollama available locally" if models else " / no local Ollama models detected"
+                        provider_status.set_text(info)
+                    ui.timer(.2, probe, once=True)
+                    ui.button("Refresh provider status", on_click=probe).props("outline")
                     ui.label("Connect a client").classes("text-xl font-semibold")
                     client = ui.select(["vscode", "cursor", "claude"], value="vscode", label="Client")
                     cmd = ui.code("")
@@ -292,7 +328,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     continue
                 if query not in (row["session_id"] + " " + row["tool_name"]).casefold():
                     continue
-                filtered.append({"seq": row["seq"], "when": row["timestamp"][:19].replace("T", " "),
+                severity = "safe" if "SAFE" in tier else "review" if "REVIEW" in tier else "block"
+                filtered.append({"severity": severity, "seq": row["seq"], "when": row["timestamp"][:19].replace("T", " "),
                                  "session": _short(row["session_id"], 16), "tool": _short(row["tool_name"], 56),
                                  "risk": f"{row['risk_score']:.2f}", "tier": tier,
                                  "action": receipt(row["event"]) if plain.value else row["action_taken"]})
@@ -374,7 +411,7 @@ def _start_tray(port: int, *, native_window: bool, store: SQLiteStore, policy_pa
         from PIL import Image, ImageDraw
     except ImportError as exc:
         raise RuntimeError(
-            "System tray support is not installed. Install ShadowMCP with `pip install 'shadowmcp[desktop]'`."
+            "System tray support is not installed. Install ShadowMCP with `pip install 'shadowmcp[desktop] @ git+https://github.com/XaiverTLN/ShadowMCP.git@main'`."
         ) from exc
 
     image = Image.new("RGBA", (64, 64), (8, 13, 24, 255))

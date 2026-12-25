@@ -188,6 +188,8 @@ def dry_run(policy: ShadowMCPPolicy, intent: str, tool_name: str, tool_args: dic
                                allowlisted_tools=policy.allowlisted_tools,
                                allowlisted_domains=policy.allowlisted_domains, custom_patterns=patterns)
     risk = float(result["risk_score"])
+    if result["truncated"] or "custom pattern inspection time limit" in result["reasons"]:
+        risk = 1.0
     if prior_taint:
         risk = max(risk, min(policy.thresholds.honeypot, max(.50, policy.thresholds.review)))
     return {"dry_run": True, "risk_score": risk, "decision": _tier(risk, policy).split()[-1],

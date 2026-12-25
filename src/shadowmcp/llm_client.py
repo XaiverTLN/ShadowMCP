@@ -13,14 +13,17 @@ from pathlib import Path
 from threading import RLock, local
 from typing import Any
 
-try:
-    from dotenv import load_dotenv
+# A checkout may contain an unrelated .env file. Load legacy demo
+# settings only when the operator explicitly asks for that behavior.
+if os.getenv("SHADOWMCP_LOAD_DOTENV") == "1":
+    try:
+        from dotenv import load_dotenv
 
-    module_path = Path(__file__).resolve()
-    checkout_root = module_path.parents[2] if module_path.parent.name == "shadowmcp" and module_path.parent.parent.name == "src" else module_path.parent
-    load_dotenv(checkout_root / ".env", override=False)
-except (ImportError, OSError, ValueError):
-    pass
+        module_path = Path(__file__).resolve()
+        checkout_root = module_path.parents[2] if module_path.parent.parent.name == "src" else module_path.parent
+        load_dotenv(checkout_root / ".env", override=False)
+    except (ImportError, OSError, ValueError):
+        pass
 
 try:
     from openai import OpenAI

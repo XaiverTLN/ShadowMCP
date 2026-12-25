@@ -32,6 +32,27 @@ PROVIDER_URLS = {
 }
 
 
+def local_models() -> list[str]:
+    """Discover local Ollama without credentials, redirects or automatic activation."""
+    try:
+        with httpx.Client(timeout=.4, trust_env=False, follow_redirects=False) as client:
+            with client.stream("GET", "http://127.0.0.1:11434/api/tags",
+                               headers={"Accept-Encoding": "identity"}) as response:
+                response.raise_for_status()
+                raw = bytearray()
+                for chunk in response.iter_raw():
+                    if len(raw) + len(chunk) > 65536:
+                        return []
+                    raw.extend(chunk)
+                models = json.loads(raw)["models"]
+                if isinstance(models, list):
+                    return [item["name"][:120] for item in models[:100] if isinstance(item, dict)
+                            and isinstance(item.get("name"), str) and item["name"]]
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return []
+
+
 def _retry_delay(value: str) -> float | None:
     """Parse Retry-After seconds/HTTP date and common provider reset durations."""
     text = str(value or "").strip()

@@ -92,3 +92,32 @@ def test_console_requires_local_host_origin_and_sign_in(tmp_path):
         finally:
             proc.terminate()
             proc.wait(timeout=10)
+
+
+def test_installed_rehearsal_checks_pins_and_operator_review(tmp_path, monkeypatch, capsys):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from shadowmcp.cli import main
+    from shadowmcp.rehearsal import TOOLS
+
+    monkeypatch.setenv("SHADOWMCP_STATE_DIR", str(tmp_path))
+    assert main(["rehearsal"]) == 2
+    assert "Setup pending" in capsys.readouterr().out
+    with closing(SQLiteStore()) as store:
+        pins = store.list_pins()
+        assert {p["tool_name"] for p in pins} == set(TOOLS)
+        for pin in pins:
+            assert approve_pin(store, pin["server_id"], pin["tool_name"], pin["canonical_hash"])
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(main, ["rehearsal"])
+            deadline = time.monotonic() + 35
+            while not result.done() and time.monotonic() < deadline:
+                pending = store.pending_reviews()
+                if pending:
+                    assert store.resolve_review(pending[0]["event_id"], "APPROVED_ONCE")
+                    break
+                time.sleep(.1)
+            assert result.result(timeout=15) == 0
+        assert "Approved review reached the inert server" in capsys.readouterr().out
+        assert store.verify_hash_chain()["valid"]
+        assert not (tmp_path / "shadowmcp.yaml").exists()

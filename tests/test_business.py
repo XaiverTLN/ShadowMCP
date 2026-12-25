@@ -179,6 +179,30 @@ def test_taint_rate_limits_and_queue(tmp_path):
 
 def test_vscode_workspace_init(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SHADOWMCP_STATE_DIR", str(tmp_path / "profile"))
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic")
     assert main(["init", "--client", "vscode", "--server-name", "docs", "--wrap", "--", "python", "server.py"]) == 0
     config = json.loads((tmp_path / ".vscode" / "mcp.json").read_text())
+    assert config["servers"]["docs"]["env"] == {"SHADOWMCP_STATE_DIR": str(tmp_path / "profile")}
+    assert config["servers"]["docs"]["args"][:3] == ["-I", "-m", "shadowmcp.proxy"]
     assert config["servers"]["docs"]["args"][-2:] == ["python", "server.py"]
+
+
+def test_ollama_detection_is_bounded_and_does_not_follow_redirects(monkeypatch):
+    from shadowmcp.judge import local_models
+
+    def endpoint(request):
+        assert str(request.url) == "http://127.0.0.1:11434/api/tags"
+        assert "authorization" not in request.headers
+        return httpx.Response(200, stream=httpx.ByteStream(b'{"models":[{"name":"sample"}]}'))
+
+    make_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: make_client(transport=httpx.MockTransport(endpoint), **kw))
+    assert local_models() == ["sample"]
+
+    def redirect(request):
+        assert request.url.host == "127.0.0.1"
+        return httpx.Response(302, headers={"location": "https://foreign.invalid"})
+
+    monkeypatch.setattr(httpx, "Client", lambda **kw: make_client(transport=httpx.MockTransport(redirect), **kw))
+    assert local_models() == []

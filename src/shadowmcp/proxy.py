@@ -310,7 +310,11 @@ class StdioProxy:
     def _normalized_manifest(tools: Any) -> list[dict[str, Any]]:
         if not isinstance(tools, list):
             return []
-        return [tool for tool in tools if isinstance(tool, dict) and tool.get("name")]
+        if any(not isinstance(tool, dict) or not isinstance(tool.get("name"), str)
+               or not 1 <= len(tool["name"]) <= 256 or any(ord(ch) < 32 for ch in tool["name"])
+               for tool in tools):
+            raise ValueError("Invalid tool definition")
+        return tools
 
     def _record_manifest_event(self, detail: dict[str, Any]) -> None:
         event_type = str(detail.get("event_type", "BLOCKED_MANIFEST"))
@@ -451,7 +455,7 @@ class StdioProxy:
         digest = self.pinned_hashes.get(name, "") if self.pinned_hashes else ""
         context = self.policy.model_copy(update={"approved_calls": []})
         scope = hashlib.sha256(json.dumps(
-            [self.server_id, digest, name, intent, arguments, policy_hash(context)],
+            [self.server_id, digest, name, intent, params, policy_hash(context)],
             sort_keys=True, separators=(",", ":"), ensure_ascii=False,
         ).encode("utf-8")).hexdigest()
         approval_key = f"approval:{self._run}:{scope}"
@@ -555,7 +559,7 @@ def _parse_command(wrap: list[str]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Wrap a stdio MCP server with ShadowMCP inspection.")
     parser.add_argument("--intent", default=os.getenv("SHADOWMCP_INTENT", "Use the requested tool"),
-                        help="Default user intent when the client sends no _meta.original_intent")
+                        help="Operator intent. Client intent metadata is ignored by default")
     parser.add_argument("--audit-only", action="store_true", help="Observe calls without enforcing risk decisions")
     parser.add_argument("--canary-mode", choices=("stealth", "demo"))
     parser.add_argument("--trust-client-intent", action="store_true", help="Accept intent metadata from a trusted host only")
