@@ -1,5 +1,5 @@
 include LICENSE README.md SPEC.md SECURITY.md THREAT_MODEL.md CONTRIBUTING.md CHANGELOG.md BENCHMARK.md shadowmcp.yaml.example
-include PLANS.md
+include PLANS.md tools/check_extras.py
 recursive-include docs *.md *.png
 recursive-include src/shadowmcp/data *.json
 recursive-include benchmarks *.py *.jsonl *.json

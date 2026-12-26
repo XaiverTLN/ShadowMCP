@@ -44,7 +44,7 @@
 - The browser and local computer are trusted. Other applications running as the same user can read profile files. Use a dedicated account and avoid untrusted local services, shared or synced folders and remote browser forwarding.
 - The review screen shows a bounded, redacted preview. Deny requests when missing context could affect the decision. Redaction cannot identify every business secret.
 - Synthetic success responses can influence downstream agent behavior. Check the audit log before trusting an apparent result. A global stop prevents new forwards through this profile and cannot cancel work already dispatched.
-- Only the stdio proxy enforces the full path. Legacy adapters and the Streamlit demo have separate settings. Keep the demo isolated from pilot state and follow [the dependency advisory](SECURITY.md).
+- Only the stdio proxy enforces the full path. Legacy adapters and the NiceGUI simulator have separate settings. Keep the demo isolated from pilot state and follow [the dependency guidance](SECURITY.md).
 
 ## Out of scope
 

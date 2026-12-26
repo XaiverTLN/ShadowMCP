@@ -29,4 +29,4 @@ The YAML file stores policy and exact-call fingerprints. API keys come from the 
 
 ## Compatibility surfaces
 
-`shadow_mcp` re-exports the original facade and adapters. The Streamlit demo has its own simulation controls, legacy LLM router and operator passcode. The intentionally vulnerable healthcare example is under `examples/rag_healthcare_agent/`. The packaged `rehearsal` command instead uses a fixed inert MCP fixture and a temporary default policy. Use the [setup guide](SETUP_GUIDE.md) to exercise the stdio boundary. See [limitations](../THREAT_MODEL.md) before connecting other servers.
+`shadow_mcp` re-exports the original facade and adapters. The NiceGUI simulator has its own simulation controls, legacy LLM router and operator passcode. The intentionally vulnerable healthcare example is under `examples/rag_healthcare_agent/`. The packaged `rehearsal` command instead uses a fixed inert MCP fixture and a temporary default policy. Use the [setup guide](SETUP_GUIDE.md) to exercise the stdio boundary. See [limitations](../THREAT_MODEL.md) before connecting other servers.

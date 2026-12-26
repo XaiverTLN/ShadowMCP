@@ -59,7 +59,11 @@ def test_sdk_client_real_stdio_and_review(tmp_path):
 
 
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="NiceGUI 4 requires Python 3.11+")
-def test_console_requires_local_host_origin_and_sign_in(tmp_path):
+@pytest.mark.parametrize(("command", "token_name", "markers"), [
+    ("ui", "ui.token", ("Pinned tools", "Verify integrity")),
+    ("dashboard", "dashboard.token", ("Tool-call dashboard", "Run a scenario")),
+])
+def test_console_requires_local_host_origin_and_sign_in(tmp_path, command, token_name, markers):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -68,7 +72,7 @@ def test_console_requires_local_host_origin_and_sign_in(tmp_path):
     env = {**os.environ, "SHADOWMCP_STATE_DIR": str(state), "PYTHON_DOTENV_DISABLED": "1"}
     env.pop("PYTEST_CURRENT_TEST", None)
     with (tmp_path / "console.log").open("wb") as diagnostics:
-        proc = subprocess.Popen([sys.executable, "-m", "shadowmcp", "ui", "--port", str(port)],
+        proc = subprocess.Popen([sys.executable, "-m", "shadowmcp", command, "--port", str(port)],
                                 cwd=tmp_path, env=env, stdout=diagnostics, stderr=diagnostics)
         try:
             with httpx.Client(base_url=url, trust_env=False, timeout=20) as http:
@@ -84,13 +88,15 @@ def test_console_requires_local_host_origin_and_sign_in(tmp_path):
                 assert "Operator sign-in" in login.text and "Pinned tools" not in login.text
                 assert http.get("/", headers={"Host": "foreign.invalid"}).status_code == 403
                 assert http.post("/unlock", data={"token": "wrong"}, headers={"Origin": url}).status_code == 403
-                token = (state / "ui.token").read_text()
+                token = (state / token_name).read_text()
                 assert http.post("/unlock", data={"token": token}, headers={"Origin": url}).status_code == 303
                 assert http.get("/", headers={"Origin": "https://foreign.invalid"}).status_code == 403
                 page = http.get("/")
-                assert page.status_code == 200 and "Pinned tools" in page.text and "Verify integrity" in page.text, (
+                assert page.status_code == 200 and all(label in page.text for label in markers), (
                     (tmp_path / "console.log").read_text(errors="replace")[-2200:])
                 assert token not in page.text
+                if command == "dashboard":
+                    assert http.get("/maps/world_110m.json").status_code == 200
         finally:
             proc.terminate()
             proc.wait(timeout=10)

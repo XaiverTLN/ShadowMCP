@@ -20,7 +20,8 @@ A new token is created on every launch.</p><form method=post action=/unlock>
 
 
 class ConsoleAuth:
-    def __init__(self, app, *, port: int, token: str):
+    def __init__(self, app, *, port: int, token: str, demo: bool = False):
+        self.login = _LOGIN.replace(b"ui.token", b"dashboard.token") if demo else _LOGIN
         self.app = app
         self.token = token.encode()
         self.session = secrets.token_urlsafe(32).encode()
@@ -69,7 +70,7 @@ class ConsoleAuth:
             return await Response("Invalid token. Return to sign in again.", status_code=403)(scope, receive, send)
         if not signed_in:
             if scope["path"] == "/" and scope["method"] == "GET":
-                return await HTMLResponse(_LOGIN, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY",
+                return await HTMLResponse(self.login, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY",
                     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"})(scope, receive, send)
             return await Response(status_code=401)(scope, receive, send)
 

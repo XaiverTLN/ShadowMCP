@@ -22,9 +22,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip build
           python -m build
-          python -m pip install -e ".[all,dev]"
+          extras=$(python tools/check_extras.py --requirement)
+          python -m pip install -e "$extras"
           python -m pytest tests -q
-          pip-audit --skip-editable --progress-spinner off
+          python -m pip check
+          pip-audit --skip-editable --progress-spinner off --format json --output audit.json
+          python tools/check_extras.py --report audit.json
           python -c "import os, shadowmcp; assert os.environ['GITHUB_REF_NAME'] == 'v' + shadowmcp.__version__"
       - name: Upload release distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

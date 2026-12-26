@@ -1,8 +1,8 @@
-# ShadowMCP 1.0.2 release audit and handoff
+# ShadowMCP 1.0.3 release audit and handoff
 
 Reviewed 25 December 2026 against all 33 pages of the supplied **ShadowMCP v1.0 engineering specification**. This tracks the original repository and its existing public API. It records implementation differences and evidence rather than treating a passing unit test as proof of a deployment.
 
-**Recommendation** Start a synthetic, single-operator pilot with `[console]`. Hold the full optional distribution and general business rollout. See [setup](docs/SETUP_GUIDE.md), [security](SECURITY.md), [benchmark](BENCHMARK.md) and [live CI history](https://github.com/XaiverTLN/ShadowMCP/actions).
+**Recommendation** Start a synthetic, single-operator pilot with `[console]`. Verify the target desktop and client before a general business rollout. See [setup](docs/SETUP_GUIDE.md), [security](SECURITY.md), [benchmark](BENCHMARK.md) and [live CI history](https://github.com/XaiverTLN/ShadowMCP/actions).
 
 ## Requirements and verification
 
@@ -14,8 +14,8 @@ Reviewed 25 December 2026 against all 33 pages of the supplied **ShadowMCP v1.0 
 | Pages 10–11, 30 · M4 tool changes | Paginated discovery, canonical SHA-256 over name, title, descriptions, schemas, annotations and metadata, per-definition and combined description checks. First-seen and changed definitions withheld, diffs and explicit approval. `test_proxy.py` and `test_business.py`. | Changes surface in Pinned tools and alerts. A changed definition cannot be released from a normal call approval dialog. Client refresh may be required. |
 | Pages 12–15, 30–31 · M5 optional judge | Environment/keyring lookup, OpenAI-compatible and Anthropic request formats, local Ollama discovery, secondary model, expiry cache, nonce-delimited redacted arguments, strict verdict, 429 cooldown and deterministic risk floor. Tests use simulated providers and local fixtures. | No paid provider, production webhook, deployment-specific Azure route, live Ollama generation or price claim verified. Credential presence is distinct from successful API access. Local discovery requires opt-in configuration for actual use. |
 | Pages 18–21, 31 · M6 stdio | Framing, bounded request size, environment scrubbing, pinned calls, strict onboarding, audit observations, review expiry, scoped approvals, passive decoys, quarantine and output scan. Real Python MCP SDK against an inert server, synthetic healthcare scenario and CLI rehearsal. | Only stdio tool calls are governed. Audit mode forwards even risky requests. Remembered grants bind to the exact request and context. No unlimited tool grants. The domain allowlist is shared across the policy. |
-| Pages 21–26, 31–32 · M7 operator workflow | CLI and authenticated NiceGUI web console. Incremental event rows, filters, inspector, policy preview, pin diffs, decoy history, integrity exports, live review queue and countdown, contrast and executive views, tray implementation and Streamlit compatibility. Headless Chrome exercised sign-in, refresh, pin approval, review, quarantine, editor, audit and CSV. | Web defaults to 8765 to coexist with Streamlit. Local IPC uses 8502. Native tray, foreground focus and OS notifications need physical desktop testing. No global Enter-to-approve. Draft tests stay offline. Logs use JSON. No formal accessibility audit, guaranteed alert latency or independent proof that every decoy is indistinguishable. |
-| Pages 26–29, 32 · M7 hardening | See the eight control groups below and `test_business.py`, `test_notifier_release.py`, `test_cli_release.py` and `test_operator_integration.py`. | Test the actual endpoint OS permissions and network boundary. CI's all-extras audit remains a blocker. |
+| Pages 21–26, 31–32 · M7 operator workflow | CLI and authenticated NiceGUI web console. Incremental event rows, filters, inspector, policy preview, pin diffs, decoy history, integrity exports, live review queue and countdown, contrast and executive views, Qt tray and a second NiceGUI dashboard for the simulation. Headless Chrome exercised sign-in, refresh, pin approval, review, quarantine, editor, audit and CSV. | Console defaults to 8765 and demo to 8501. The demo and tray frameworks changed to eliminate Pillow. Local IPC uses 8502. Native tray, foreground focus and OS notifications need physical desktop testing. No global Enter-to-approve. Draft tests stay offline. Logs use JSON. No formal accessibility audit, guaranteed alert latency or independent proof that every decoy is indistinguishable. |
+| Pages 26–29, 32 · M7 hardening | See the eight control groups below and `test_business.py`, `test_notifier_release.py`, `test_cli_release.py` and `test_operator_integration.py`. | Test the actual endpoint OS permissions and network boundary. Every optional dependency must pass its release audit. |
 | Pages 29–33 · M8 release gates | Fixed 10/14 dev/holdout split of 24 original synthetic cases, checksum, Wilson intervals and three latency trials. Python 3.10–3.13 OS matrix, pinned actions, static checks, build, fresh console wheel install, audit and tag-based OIDC release workflow. | Internal regression cases only. Two of twelve benign examples flagged. PyPI publishing and attestations require a configured trusted publisher and a passing release run. No release tag or registry publication made. |
 
 ## Eight safety control groups
@@ -32,9 +32,15 @@ Reviewed 25 December 2026 against all 33 pages of the supplied **ShadowMCP v1.0 
 ## Follow-up on security and platform checks
 
 - Python 3.10 retains the proxy, CLI and SDK compatibility tests. The graphical profiles require Python 3.11+ because the last compatible 3.10 UI dependencies have published advisories. Only UI-specific integration tests are excluded from the headless job. The suite also verifies unsupported GUI startup is refused.
-- The web console and tray-free native window use NiceGUI 4.2 or newer. Both have dedicated security checks. The optional Streamlit and tray profiles restrict the affected Pillow modules and still participate in the strict all-extras audit on every push.
+- The web console and tray-free native window use NiceGUI 4.2 or newer. Both have dedicated security checks. The dashboard and desktop profiles now use NiceGUI and Qt without Pillow. Streamlit and pystray were replaced to resolve the optional dependency advisory. The installation and launch changes are in the setup guide.
 - Push and pull request jobs use macOS 15 Intel to avoid ARM64 runner allocation cancellations. Weekly and manual runs check Apple Silicon. All four Python versions remain in the matrix with Windows and Linux. Revisit the macOS Intel label before GitHub retires the image.
 - See the latest [security and package builds](https://github.com/XaiverTLN/ShadowMCP/actions/workflows/security-build.yml) and [platform results](https://github.com/XaiverTLN/ShadowMCP/actions/workflows/ci.yml) for evidence on a given commit.
+
+## 1.0.3 optional dependency verification
+
+- A clean Windows installation with every runtime and development extra passed pip check and the registry dependency audit. The local scanner reported 148 entries including the editable project. It found no Pillow, Streamlit or pystray. The project itself is checked separately through static analysis and tests.
+- A local headless Chrome session covered the demo login, motion and contrast controls, three presets, receipt views, offline and interactive maps, event summary, second-session isolation, review approval, quarantine and MCP configuration download.
+- Tray rendering and signal handling can be exercised offscreen. Physical system-tray visibility, notification delivery and OS focus behavior remain workstation checks. The old Streamlit launcher and its configuration are retired.
 
 ## Recorded 1.0.1 pilot results
 
@@ -47,6 +53,6 @@ Reviewed 25 December 2026 against all 33 pages of the supplied **ShadowMCP v1.0 
 
 - Run the commands in [CONTRIBUTING.md](CONTRIBUTING.md) from an isolated environment and inspect each OS result on the exact commit. Check the dependency audit separately from the test matrix.
 - Install the reviewed Git commit in a fresh environment and run the [operator rehearsal](docs/SETUP_GUIDE.md#3-rehearse-before-connecting-a-real-server). Check approval, timeout, quarantine, restart and backup restore on the intended workstations.
-- Keep optional desktop and Streamlit dependencies out of the pilot. Re-evaluate [the Pillow advisory](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9) against the resolved dependencies. Require a passing all-extras scan before publishing the full package.
+- Require a complete all-extras audit before publishing. Verify old packages were not carried over during upgrades. On the target workstation test the visible Qt tray, built-in notifications, window activation and quit action.
 - Validate the exact MCP clients, optional providers, desktop notifications and any webhook receivers using synthetic inputs. Review false positives and missed calls against a separate representative dataset. Do not optimize against the locked test split.
 - Have the deployment owner establish access control, file permissions, outbound restrictions, incident response and retention. This repository does not implement multi-tenant authorization, SSO, remote policy distribution or host isolation.

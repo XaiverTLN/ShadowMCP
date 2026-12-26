@@ -47,20 +47,6 @@ STATIC_JUDGE_SYSTEM_PROMPT = (
 )
 
 
-def _session_keys() -> dict[str, str]:
-    try:
-        from streamlit.runtime.scriptrunner import get_script_run_ctx
-
-        if get_script_run_ctx(suppress_warning=True) is None:
-            return {"groq": "", "gemini": ""}
-        import streamlit as st
-
-        return {"groq": str(st.session_state.get("CUSTOM_GROQ_KEY", "") or ""),
-                "gemini": str(st.session_state.get("CUSTOM_GEMINI_KEY", "") or "")}
-    except Exception:
-        return {"groq": "", "gemini": ""}
-
-
 def _env_flag(name: str, default: bool = False) -> bool:
     value = os.getenv(name)
     if value is None or value.strip() == "":
@@ -83,9 +69,6 @@ def resolve_key_with_source(provider: str, custom_keys: dict[str, Any] | None = 
     for name in names:
         if custom_keys and custom_keys.get(name):
             return str(custom_keys[name]), "byok"
-    session_key = _session_keys().get(provider, "")
-    if session_key:
-        return session_key, "byok"
     if require_byok():
         return "", "none"
     env_name = "GROQ_API_KEY" if provider == "groq" else "GEMINI_API_KEY"
@@ -94,7 +77,7 @@ def resolve_key_with_source(provider: str, custom_keys: dict[str, Any] | None = 
 
 
 def resolve_api_key(provider: str, custom_keys: dict[str, Any] | None = None) -> str:
-    """Resolve a caller-supplied key, session key, then the matching env key."""
+    """Use only explicitly supplied session keys or an opted-in environment key."""
     return resolve_key_with_source(provider, custom_keys)[0]
 
 

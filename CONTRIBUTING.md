@@ -10,7 +10,7 @@ Use an isolated development environment. The all-extras audit is a release gate.
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e ".[all,dev]"
+python -m pip install -e "$(python tools/check_extras.py --requirement)"
 ```
 
 On macOS and Linux, use `python3 -m venv .venv` and `. .venv/bin/activate`.
@@ -21,10 +21,12 @@ For Python 3.10 headless development use `python -m pip install -e ".[test]"` an
 
 ```shell
 python -m pytest tests -q
-ruff check src tests
+ruff check src tests tools
 mypy src
 bandit -q -r src
-pip-audit --skip-editable --progress-spinner off
+python -m pip check
+pip-audit --skip-editable --progress-spinner off --format json --output build-audit.json
+python tools/check_extras.py --report build-audit.json
 python benchmarks/run_benchmark.py
 python -m build
 ```

@@ -18,7 +18,7 @@ from .console_auth import ConsoleAuth
 from .notifier import LocalControlServer
 from .policy import PolicyManager, policy_hash, write_policy
 from .storage import SQLiteStore, default_state_dir, issue_ipc_token
-from .ui_safety import require_ui_python, restrict_image_math
+from .ui_safety import require_ui_python
 
 
 def _short(value: Any, limit: int = 160) -> str:
@@ -44,9 +44,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if options.native and find_spec("webview") is None:
         parser.error("Native windows require the native or desktop extra")
     if options.tray:
-        if find_spec("pystray") is None:
+        if find_spec("PySide6") is None:
             parser.error("The tray requires the desktop extra. Use --native for a window without a tray.")
-        restrict_image_math()
 
     try:
         from nicegui import app, ui
@@ -377,8 +376,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if any("HONEYPOT" in r["governance_tier"] for r in updates) and time.monotonic() - last_pin_refresh > 10:
                         last_pin_refresh = time.monotonic()
                         ui.notify("High risk event recorded. Check Live events.", type="warning")
-                        if tray_icon and tray_icon.HAS_NOTIFICATION:
-                            tray_icon.notify("High risk event recorded. Open the console.")
+                        if tray_icon:
+                            tray_icon.notify()
             except (OSError, ValueError, sqlite3.Error):
                 mode.set_text("CHECK STORAGE OR POLICY")
                 modal.close()
@@ -415,85 +414,37 @@ def desktop_main(argv: Sequence[str] | None = None) -> int:
 
 
 def _start_tray(port: int, *, native_window: bool, store: SQLiteStore, policy_path: Path) -> Any:
-    """Start the optional desktop system-tray controller before the webview loop."""
-    try:
-        import pystray
-        from PIL import Image, ImageDraw
-    except ImportError as exc:
-        raise RuntimeError(
-            "System tray support is not installed. Install ShadowMCP with `pip install 'shadowmcp[desktop] @ git+https://github.com/XaiverTLN/ShadowMCP.git@main'`."
-        ) from exc
-
-    image = Image.new("RGBA", (64, 64), (8, 13, 24, 255))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((5, 5, 59, 59), radius=14, fill=(14, 40, 61, 255),
-                           outline=(56, 189, 248, 255), width=3)
-    draw.polygon([(32, 13), (48, 20), (46, 38), (32, 51), (18, 38), (16, 20)],
-                 fill=(8, 13, 24, 255), outline=(52, 211, 153, 255))
-    draw.line([(25, 31), (30, 36), (40, 25)], fill=(52, 211, 153, 255), width=4)
-
-    def open_console(icon: Any, _item: Any) -> None:
-        if native_window:
-            try:
-                from nicegui import core
-
-                window = getattr(getattr(core.app, "native", None), "main_window", None)
-                if window is not None:
-                    window.show()
-                    return
-            except (AttributeError, RuntimeError):
-                pass
-        webbrowser.open(f"http://127.0.0.1:{port}/", new=1)
-
-    def quit_console(icon: Any, _item: Any) -> None:
-        try:
-            from nicegui.server import Server
-
-            if hasattr(Server, "instance"):
-                Server.instance.should_exit = True
-        finally:
-            icon.stop()
-
-    def quarantine(icon, item):
-        store.set_flag("server_quarantined", not store.get_flag("server_quarantined", False))
-
-    def toggle_mode(icon, item):
-        policy = PolicyManager(policy_path).policy
-        policy.mode = "audit" if policy.mode == "enforce" else "enforce"
-        write_policy(policy_path, policy)
-
-    def recent(index):
-        def text(item):
-            rows = store.get_events(latest=True, limit=3)
-            return "-" if len(rows) <= index else _short(rows[-1-index]["tool_name"], 60)
-        return text
-
-    icon = pystray.Icon(
-        "ShadowMCP",
-        image,
-        "ShadowMCP Operator Console",
-        menu=pystray.Menu(
-            pystray.MenuItem("Open ShadowMCP", open_console, default=True),
-            pystray.MenuItem("Quarantine", quarantine, checked=lambda item: bool(store.get_flag("server_quarantined", False))),
-            pystray.MenuItem("Audit only (allows risky calls)", toggle_mode,
-                             checked=lambda item: PolicyManager(policy_path).policy.mode == "audit"),
-            *(pystray.MenuItem(recent(i), None, enabled=False) for i in range(3)),
-            pystray.MenuItem("Quit ShadowMCP", quit_console),
-        ),
-    )
-    icon.run_detached()
     from nicegui import app
-    def update_status():
-        busy = store.pending_reviews(limit=1)
-        locked = store.get_flag("server_quarantined", False)
+
+    from .desktop_tray import DesktopTray, status
+
+    def action(command: str) -> None:
+        if command == "open":
+            window = getattr(getattr(app, "native", None), "main_window", None)
+            if native_window and window is not None:
+                window.show()
+            else:
+                webbrowser.open(f"http://127.0.0.1:{port}/", new=1)
+        elif command == "quit":
+            app.shutdown()
+        elif command in {"lock", "release"}:
+            store.set_flag("server_quarantined", command == "lock")
+        elif command in {"audit", "enforce"}:
+            policy = PolicyManager(policy_path).policy
+            policy.mode = "audit" if command == "audit" else "enforce"
+            write_policy(policy_path, policy)
+
+    def snapshot() -> tuple[str, bool, bool, list[str]]:
+        busy = bool(store.pending_reviews(limit=1))
+        locked = bool(store.get_flag("server_quarantined", False))
         audit = PolicyManager(policy_path).policy.mode == "audit"
-        color = "#ef4444" if locked else "#f59e0b" if busy else "#38bdf8" if audit else "#10b981"
-        badge = image.copy()
-        ImageDraw.Draw(badge).ellipse((44, 44, 62, 62), fill=color, outline="#111827", width=2)
-        icon.icon = badge
-        icon.update_menu()
-    app.timer(2, update_status)
-    return icon
+        names = [" ".join(_short(r["tool_name"], 60).split())
+                 for r in reversed(store.get_events(latest=True, limit=3))]
+        return status(locked, busy, audit), locked, audit, names
+
+    tray = DesktopTray(action, snapshot)
+    app.timer(0.2, tray.poll)
+    return tray
 
 
 def _contrast(enabled: bool, ui: Any) -> None:

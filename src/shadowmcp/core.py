@@ -789,16 +789,23 @@ def probe_llm_providers(custom_keys: dict[str, Any] | None = None) -> dict[str, 
 
 def demo_target_dirs() -> list[Path]:
     """Where the separate, intentionally vulnerable demo target may live (first match wins)."""
-    candidates = [os.getenv("SHADOWMCP_DEMO_TARGET", "").strip()]
-    dirs = [Path(c) for c in candidates if c]
-    dirs += [ROOT / "examples" / "rag_healthcare_agent", ROOT.parent / "RAG Healthcare Agent"]
-    return dirs
+    configured = os.getenv("SHADOWMCP_DEMO_TARGET", "").strip()
+    if configured:
+        return [Path(configured).expanduser().resolve()]
+    # A wheel must never import an agent discovered next to a virtual environment.
+    if Path(__file__).resolve().parent.parent.name == "src" and (ROOT / "pyproject.toml").is_file():
+        return [ROOT / "examples" / "rag_healthcare_agent"]
+    return []
 
 
 def _load_victim_agent():
     victim_path = next((d / "victim_rag_agent.py" for d in demo_target_dirs() if (d / "victim_rag_agent.py").is_file()), None)
     if victim_path is None:
-        raise FileNotFoundError("Demo target not found; set SHADOWMCP_DEMO_TARGET or keep examples/rag_healthcare_agent.")
+        if os.getenv("SHADOWMCP_DEMO_TARGET"):
+            raise FileNotFoundError("Configured demo target is missing.")
+        from . import demo_fixture
+
+        return demo_fixture
     spec = importlib.util.spec_from_file_location("shadowmcp_victim_rag_agent", victim_path)
     if spec is None or spec.loader is None:
         raise ImportError("Could not load the sibling victim RAG module.")

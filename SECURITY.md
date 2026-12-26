@@ -4,13 +4,15 @@
 
 Use this software on systems you administer or have explicit permission to test. The supported pilot is one local operator with a synthetic stdio server. Exposing the dashboard, IPC port or SQLite directory to a network is outside that boundary.
 
-## Dependency advisory for 1.0.2
+## Optional dependency security in 1.0.3
 
-The full optional dependency audit reported Pillow 13.0.0 under [GHSA-rr9w-vmjp-9cg9](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9), with no fixed build available from PyPI at the time of testing. [Pillow lists 13.1.0 as the patched version](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9). The Streamlit and tray extras pull in Pillow. The affected operation involves arithmetic on image data. ShadowMCP does not need it. In 1.0.2 those dedicated UI processes refuse imports of `PIL.ImageMath` and `PIL._imagingmath` on affected versions. They refuse startup if those modules are already loaded. This containment applies only to those processes. It does not patch the installed library or clear the audit.
+Earlier full installs pulled in Pillow 13.0.0 through Streamlit and pystray. [CVE-2026-137940](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) affects image arithmetic in that library. ShadowMCP now uses NiceGUI for both dashboards and PySide6 Essentials for the tray. Every project extra can be installed without Pillow. This change removes the dependency from ShadowMCP. It cannot patch Pillow in another installation.
 
-Keep the tray, Streamlit and all-extras installs out of the pilot. Install the core, `[console]` or `[native]` in a clean environment. Python 3.10 is supported for the headless program only. Its older UI stack resolves vulnerable Pillow and [orjson](https://osv.dev/vulnerability/PYSEC-2026-4404) builds. Use Python 3.11 or newer for UI and full development environments. The current NiceGUI requirement avoids that orjson dependency. The development profile also requires filelock 4.3 or newer.
+Upgrade in a fresh virtual environment. Pip may keep orphaned dependencies if you reuse an old environment. Use Python 3.11+ for the UI or development tools. Python 3.10 supports the headless CLI and proxy.
 
-The console, native and full dependency audits run independently on every push to main or master, on pull requests and weekly. The full audit also runs before publishing. An all-extras failure remains a release blocker. No vulnerability is exempted. When the fixed Pillow build is available, verify the resolved version, run the full audit and repeat the desktop and Streamlit tests before promotion.
+The console, native window and all-extras audits run independently on each push to main or master, on pull requests and weekly. The full audit installs every extra listed in `pyproject.toml`, checks the resolved versions and fails on any advisory, unscanned dependency or reintroduction of the retired stack. Only the editable project itself is excluded from the registry scan. No vulnerability is ignored. The same full dependency gate runs before publication.
+
+Both web interfaces use loopback and a private per-launch token. The demo has a separate `dashboard.token`. Keep the demo in an isolated profile. Unlocking the operator passcode gives that tab access to the shared review queue and quarantine actions.
 
 ## Scope
 

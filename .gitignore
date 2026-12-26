@@ -8,6 +8,7 @@
 .shadowmcp/
 ipc.token
 ui.token
+dashboard.token
 shadowmcp.yaml
 *.jsonl
 !benchmarks/*.jsonl
@@ -29,3 +30,5 @@ CODEX_ACTION_ITEMS.md
 GEMINI_PRESENTATION_HANDOFF.md
 PROGRESS_UPDATE.md
 *.zip
+
+build-audit.json

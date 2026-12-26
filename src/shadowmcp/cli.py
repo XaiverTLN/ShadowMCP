@@ -100,7 +100,7 @@ def _build_parser() -> argparse.ArgumentParser:
     benchmark = commands.add_parser("benchmark", help="measure local Stage 0 and Stage 1 latency")
     benchmark.add_argument("--iterations", type=int, default=5000)
     commands.add_parser("ui", help="launch the authenticated local operator console")
-    commands.add_parser("dashboard", help="launch the Streamlit SOC demo dashboard")
+    commands.add_parser("dashboard", help="launch the authenticated NiceGUI demo dashboard")
     commands.add_parser("nicegui-dashboard", help="launch the NiceGUI local operator console")
     commands.add_parser("desktop", help="launch the native NiceGUI desktop window (desktop extra)")
 

@@ -1,6 +1,6 @@
-# ShadowMCP 1.0.2 setup and operator guide
+# ShadowMCP 1.0.3 setup and operator guide
 
-**Start here for the first test.** Use a trusted workstation, a standard user account and a new project directory. Plan for one operator and synthetic data only. No cloud account is required. Leave Stage 2, remote alerts, audit-only mode and the optional desktop and Streamlit extras off for the pilot.
+**Start here for the first test.** Use a trusted workstation, a standard user account and a new project directory. Plan for one operator and synthetic data only. No cloud account is required. Start with local inspection only. Leave Stage 2, remote alerts and audit-only mode off. Use a separate profile for the simulation dashboard.
 
 ## 1. Install in a new environment
 
@@ -29,7 +29,7 @@ shadowmcp --version
 shadowmcp self-test
 ```
 
-The self-test checks default rules, credential interception, a changed tool definition and a temporary audit chain. Expect `1.0.2`, `"ok": true` and no external provider or protected server calls. It does not test an existing operator database or custom policy.
+The self-test checks default rules, credential interception, a changed tool definition and a temporary audit chain. Expect `1.0.3`, `"ok": true` and no external provider or protected server calls. It does not test an existing operator database or custom policy.
 
 For a repeatable install, replace `main` after the last `@` with the reviewed full Git commit ID. Save `python -m pip freeze` from the project interpreter with your test notes. For a downloaded source checkout run `python -m pip install ".[console]"` from the repository root. To download the project source archive with pip, use `python -m pip download --no-deps --dest packages "shadowmcp @ git+https://github.com/XaiverTLN/ShadowMCP.git@main"`. This archive still requires dependencies and build tools during installation. No PyPI release is assumed.
 
@@ -44,9 +44,15 @@ The repository's `requirements.txt` installs the console profile. The developmen
 | No extras | `shadowmcp proxy` | Headless, Python 3.10+. Run the operator console separately on a supported interpreter sharing the same profile. |
 | `[console]` | `shadowmcp ui` | Recommended web console, Python 3.11+, no Pillow. |
 | `[native]` | `shadowmcp ui --native` | Window without tray. Use Python 3.11+ on Windows with WebView2 available. |
-| `[ui]`, `[desktop]`, `[all]` | Legacy Streamlit or tray | Keep out of the pilot while the full audit is blocked. |
+| `[ui]` | `shadowmcp dashboard` | Authenticated NiceGUI simulator with Plotly and offline maps. |
+| `[desktop]` | `shadowmcp desktop` | Native window with a Qt system tray. Use `shadowmcp ui --tray` for web mode with a tray. |
+| `[all]` | Choose any of the above | Includes all runtime profiles and Google ADK. Development tools remain separate. |
 
-For the native window, replace `[console]` with `[native]` in step 1 and `ui` with `ui --native` in step 2. The same token signs you in. The `desktop` shortcut and `--mode desktop` also request the tray, so use the explicit `--native` option. Install into a new environment. Changing extras in an existing environment can leave old dependencies installed.
+Replace `[console]` with the chosen extra in step 1. On Windows, use WebView2 for a native window. The tray uses PySide6 Essentials and requires a desktop with a system tray. A missing taskbar or headless server can leave the console running without an icon. Check the tray menu and notifications on the target device. The menu can enable audit-only mode, which allows risky calls.
+
+**Upgrading from 1.0.2 or earlier.** Make a new virtual environment. A pip upgrade can leave Pillow, pystray and Streamlit installed. Other projects may still need those packages. The demo launcher now uses NiceGUI. Replace `streamlit run app.py` with `shadowmcp dashboard` or `python app.py` in a checkout. Streamlit configuration files no longer control this app.
+
+**Testing the demo.** In a separate terminal, clear existing database and policy overrides as in step 2. Set `SHADOWMCP_STATE_DIR` to a new private demo directory. Run `shadowmcp dashboard`, visit `http://127.0.0.1:8501` and sign in with the new `dashboard.token` from that directory. The operator console uses its own `ui.token`. Keep both tokens private. The demo accepts `--port` and the legacy `--server.port` spelling. Server-wide quarantine and review decisions also require `SHADOWMCP_OPERATOR_PASSCODE` configured before launch. Leave it unset to lock those actions. Use only synthetic inputs. A wheel without the separate example runs inert fixture calls. Only set `SHADOWMCP_DEMO_TARGET` to an explicitly trusted directory. The example loads Python code from that location.
 
 ## 2. Start the operator console
 

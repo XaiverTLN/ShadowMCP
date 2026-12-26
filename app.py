@@ -1,5 +1,6 @@
-"""Streamlit source-checkout entry point for ShadowMCP's packaged dashboard."""
+"""Launch the authenticated ShadowMCP demo from the source checkout."""
 
-import runpy
+from shadowmcp.dashboard import main
 
-runpy.run_module("shadowmcp.streamlit_app", run_name="__main__")
+if __name__ == "__main__":
+    raise SystemExit(main())

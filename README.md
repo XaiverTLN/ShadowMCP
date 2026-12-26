@@ -2,7 +2,7 @@
 
 ShadowMCP is a local firewall for Model Context Protocol (MCP) tools. It runs between a client such as VS Code and a server launched over **stdio**. It checks tool descriptions and arguments, asks a human about ambiguous calls, and can return an inert decoy while withholding the real operation.
 
-**1.0.2 pilot** · Start with one operator, one workstation and synthetic data. The recommended install is the CLI with the NiceGUI web console. The [release audit](PLANS.md) lists remaining gaps. Hold the optional system tray and Streamlit installations while their [Pillow dependency advisory](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9) remains open.
+**1.0.3 pilot** · Start with one operator, one workstation and synthetic data. The recommended install is the CLI with the NiceGUI web console. The [release audit](PLANS.md) lists remaining gaps. The optional dashboard and tray now install without Pillow. Use a fresh environment when upgrading from an earlier version.
 
 [Setup and first rehearsal](docs/SETUP_GUIDE.md) · [Threat model](THREAT_MODEL.md) · [Security and disclosure](SECURITY.md) · [Benchmarks](BENCHMARK.md) · [Changes](CHANGELOG.md)
 
@@ -37,7 +37,7 @@ The Git branch changes over time. Replace `@main` with a reviewed full commit SH
 
 ![Live console showing three synthetic calls with different decisions](docs/console.png)
 
-For a native window on Windows, install the `[native]` extra in place of `[console]` and run `shadowmcp ui --native`. This profile uses the same authenticated console without the system tray. The older `[desktop]` extra includes the tray and still pulls in Pillow.
+For a native window on Windows, install the `[native]` extra in place of `[console]` and run `shadowmcp ui --native`. This profile uses the same authenticated console without the system tray. Install `[desktop]` for the Qt tray and launch `shadowmcp desktop`. Install `[ui]` for the synthetic dashboard and launch `shadowmcp dashboard`. The [profile guide](docs/SETUP_GUIDE.md#choosing-a-profile) covers sign-in and migration from Streamlit.
 
 ## What happens to a request
 
@@ -67,4 +67,4 @@ The default policy uses local rules. Optional semantic analysis can raise the sc
 
 Only calls routed through this proxy receive these checks. Disable duplicate direct connections. The server runs with the user's operating-system permissions and can open files or network connections independently. Restrict those permissions separately. Keep the console on loopback, protect the state directory and treat even redacted exports as sensitive. Audit mode forwards risky requests. Do not use it with customer records.
 
-The existing `shadow_mcp` facade, Python adapters, Streamlit demo and [synthetic healthcare example](examples/rag_healthcare_agent/) remain available. Their behavior differs from the protected stdio path. See [architecture](docs/ARCHITECTURE.md) and [contributing](CONTRIBUTING.md). Distributed under the [MIT license](LICENSE).
+The existing `shadow_mcp` facade, Python adapters, simulation dashboard and [synthetic healthcare example](examples/rag_healthcare_agent/) remain available. Their behavior differs from the protected stdio path. See [architecture](docs/ARCHITECTURE.md) and [contributing](CONTRIBUTING.md). Distributed under the [MIT license](LICENSE).

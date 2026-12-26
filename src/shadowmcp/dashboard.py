@@ -1,51 +1,39 @@
-"""Launch the bundled Streamlit dashboard from an installed distribution."""
+"""Launch the local demo with a dedicated sign-in token and no remote binding."""
 
 from __future__ import annotations
 
-import os
-import subprocess  # nosec B404
+import argparse
 import sys
-import tempfile
 from collections.abc import Sequence
-from importlib.resources import files as package_files
+from importlib.util import find_spec
 from pathlib import Path
 
+from .console_auth import ConsoleAuth
+from .storage import default_state_dir, issue_ipc_token
 from .ui_safety import require_ui_python
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     require_ui_python()
-    app_resource = package_files("shadowmcp").joinpath("streamlit_app.py")
-    if not app_resource.is_file():
-        raise RuntimeError("ShadowMCP dashboard module is missing from this installation.")
-    env = os.environ.copy()
-    # Streamlit's help and startup messages contain Unicode; this matters on Windows consoles
-    # whose default code page cannot encode the UI's arrows and status glyphs.
-    env["PYTHONUTF8"] = "1"
-    env["PYTHONIOENCODING"] = "utf-8"
-    forwarded_args = list(sys.argv[1:] if argv is None else argv)
-    if any(arg.casefold().startswith(("--server.address", "--server.enablecors", "--server.enablexsrfprotection"))
-           for arg in forwarded_args):
-        raise ValueError("The demo dashboard requires loopback, CORS and XSRF protection")
-    command_prefix = [
-        sys.executable, "-m", "streamlit", "run",
-    ]
-    streamlit_options = [
-        "--server.address=127.0.0.1",
-        "--server.enableStaticServing=true",
-        "--server.enableCORS=true",
-        "--server.enableXsrfProtection=true",
-        "--client.toolbarMode=viewer",
-    ]
-    # Keep the package immutable; Streamlit expects static assets next to its script.
-    with tempfile.TemporaryDirectory(prefix="shadowmcp-dashboard-") as temp_dir:
-        launch_dir = Path(temp_dir)
-        launch_app = launch_dir / "app.py"
-        launch_app.write_bytes(app_resource.read_bytes())
-        static_dir = launch_dir / "static"
-        static_dir.mkdir()
-        topojson = package_files("shadowmcp").joinpath("data", "world_110m.json")
-        (static_dir / "world_110m.json").write_bytes(topojson.read_bytes())
-        # Runs the selected Python interpreter with an explicit argv and no shell.
-        return subprocess.call(command_prefix + [str(launch_app), *streamlit_options, *forwarded_args],  # nosec B603
-                               cwd=str(launch_dir), env=env)
+    parser = argparse.ArgumentParser(prog="shadowmcp dashboard", allow_abbrev=False)
+    parser.add_argument("--port", "--server.port", type=int, default=8501)
+    parser.add_argument("--server.headless", dest="headless", nargs="?", const="true", choices=("true", "false"), default="true")
+    args = parser.parse_args(argv)
+    if not 1024 <= args.port <= 65535:
+        parser.error("--port must be between 1024 and 65535")
+    if not all(find_spec(name) for name in ("nicegui", "plotly")):
+        parser.error("The demo requires the ui extra. Install shadowmcp[ui] in a new environment.")
+
+    from nicegui import app, ui
+
+    from .demo import page
+
+    path = default_state_dir() / "dashboard.token"
+    token = issue_ipc_token(path)
+    app.add_middleware(ConsoleAuth, port=args.port, token=token, demo=True)
+    app.add_static_file(url_path="/maps/world_110m.json", local_file=Path(__file__).with_name("data") / "world_110m.json")
+    print(f"Dashboard token file: {path}", file=sys.stderr)
+    ui.page("/")(page)
+    ui.run(host="127.0.0.1", port=args.port, title="ShadowMCP | Tool-call dashboard",
+           dark=True, reload=False, show=args.headless == "false")
+    return 0

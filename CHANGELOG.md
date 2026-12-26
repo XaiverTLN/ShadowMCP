@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 - remove the affected optional image stack
+
+- Migrated the original demo to authenticated NiceGUI and the system tray to PySide6 Essentials. Removed Streamlit, pystray and Pillow from all extras. Use a new environment to avoid retaining old packages.
+- Kept the dashboard and desktop commands, synthetic presets, policy switches, review controls, map, receipts and 17-field telemetry. The dashboard uses its own sign-in token. Use `shadowmcp dashboard` in place of the Streamlit launcher.
+- Added inert demo fixtures for wheel installations, session isolation tests, offscreen Qt checks and verification of every extra during security and publication runs.
+
 ## 1.0.2 - dependency and platform hardening
 
 - Added a Pillow-free native window profile for Windows. The console, native and full optional dependency audits run separately.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shadowmcp"
-version = "1.0.2"
+version = "1.0.3"
 description = "MCP tool-call firewall with human review and active-deception routing"
 readme = "README.md"
 license = "MIT"
@@ -43,14 +43,14 @@ Changelog = "https://github.com/XaiverTLN/ShadowMCP/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 console = ["nicegui>=4.2,<5"]
 native = ["nicegui>=4.2,<5", "pywebview>=5.1"]
-ui = ["packaging>=24", "Pillow>=13.0", "streamlit>=1.67", "plotly>=5.22", "pandas>=2.2", "openai>=1.0", "python-dotenv>=1.0", "nicegui>=4.2,<5"]
-desktop = ["packaging>=24", "Pillow>=13.0", "nicegui>=4.2,<5", "pywebview>=5.1", "pystray>=0.19"]
+ui = ["plotly>=5.22", "pandas>=2.2", "openai>=1.0", "python-dotenv>=1.0", "nicegui>=4.2,<5"]
+desktop = ["nicegui>=4.2,<5", "pywebview>=5.1", "PySide6-Essentials>=6.12.1,<7"]
 adk = ["google-adk>=0.1"]
 test = ["mcp>=1.10,<2", "pytest>=8.2", "hypothesis>=6.100", "packaging>=24"]
 dev = ["mcp>=1.10,<2", "filelock>=4.3", "build>=1.2", "pytest>=8.2", "pytest-cov>=5.0", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11", "types-PyYAML", "pandas-stubs>=2.2", "bandit>=1.7", "pip-audit>=2.7"]
 all = [
-    "packaging>=24", "Pillow>=13.0", "streamlit>=1.67", "plotly>=5.22", "pandas>=2.2", "openai>=1.0", "python-dotenv>=1.0",
-    "nicegui>=4.2,<5", "pywebview>=5.1", "pystray>=0.19", "google-adk>=0.1",
+    "plotly>=5.22", "pandas>=2.2", "openai>=1.0", "python-dotenv>=1.0",
+    "nicegui>=4.2,<5", "pywebview>=5.1", "PySide6-Essentials>=6.12.1,<7", "google-adk>=0.1",
 ]
 
 [project.scripts]

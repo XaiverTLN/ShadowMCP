@@ -173,7 +173,7 @@ def test_offline_map_land_mask_covers_every_continent():
     import re
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "src" / "shadowmcp" / "streamlit_app.py").read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parents[1] / "src" / "shadowmcp" / "demo.py").read_text(encoding="utf-8")
     block = re.search(r"LAND_MASK_B64 = \(\n(.*?)\n\)", src, re.DOTALL).group(1)
     raw = base64.b64decode("".join(re.findall(r"'([^']*)'", block)))
     step = float(re.search(r"LAND_MASK_STEP = ([\d.]+)", src).group(1))
