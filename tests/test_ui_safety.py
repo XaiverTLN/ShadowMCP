@@ -104,6 +104,7 @@ parent.close()
 
 def test_tray_sends_bounded_status_and_ignores_unknown_commands(monkeypatch):
     import multiprocessing
+    from types import SimpleNamespace
 
     tray = desktop_tray.DesktopTray.__new__(desktop_tray.DesktopTray)
     tray.pipe, child = multiprocessing.Pipe()
@@ -114,7 +115,8 @@ def test_tray_sends_bounded_status_and_ignores_unknown_commands(monkeypatch):
     tray._previous = b""
     tray._next_update = tray._next_alert = 0
     now = 100.0
-    monkeypatch.setattr(desktop_tray.time, "monotonic", lambda: now)
+    # POSIX Pipe.poll(0) uses the process clock to expire an empty read.
+    monkeypatch.setattr(desktop_tray, "time", SimpleNamespace(monotonic=lambda: now))
     with child, tray.pipe:
         tray.notify()
         child.send_bytes(b"ready")
