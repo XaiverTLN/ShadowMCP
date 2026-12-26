@@ -1,4 +1,4 @@
-# ShadowMCP 1.0.3 setup and operator guide
+# ShadowMCP 1.0.4 setup and operator guide
 
 **Start here for the first test.** Use a trusted workstation, a standard user account and a new project directory. Plan for one operator and synthetic data only. No cloud account is required. Start with local inspection only. Leave Stage 2, remote alerts and audit-only mode off. Use a separate profile for the simulation dashboard.
 
@@ -29,7 +29,7 @@ shadowmcp --version
 shadowmcp self-test
 ```
 
-The self-test checks default rules, credential interception, a changed tool definition and a temporary audit chain. Expect `1.0.3`, `"ok": true` and no external provider or protected server calls. It does not test an existing operator database or custom policy.
+The self-test checks default rules, credential interception, a changed tool definition and a temporary audit chain. Expect `1.0.4`, `"ok": true` and no external provider or protected server calls. It does not test an existing operator database or custom policy.
 
 For a repeatable install, replace `main` after the last `@` with the reviewed full Git commit ID. Save `python -m pip freeze` from the project interpreter with your test notes. For a downloaded source checkout run `python -m pip install ".[console]"` from the repository root. To download the project source archive with pip, use `python -m pip download --no-deps --dest packages "shadowmcp @ git+https://github.com/XaiverTLN/ShadowMCP.git@main"`. This archive still requires dependencies and build tools during installation. No PyPI release is assumed.
 
@@ -53,6 +53,15 @@ Replace `[console]` with the chosen extra in step 1. On Windows, use WebView2 fo
 **Upgrading from 1.0.2 or earlier.** Make a new virtual environment. A pip upgrade can leave Pillow, pystray and Streamlit installed. Other projects may still need those packages. The demo launcher now uses NiceGUI. Replace `streamlit run app.py` with `shadowmcp dashboard` or `python app.py` in a checkout. Streamlit configuration files no longer control this app.
 
 **Testing the demo.** In a separate terminal, clear existing database and policy overrides as in step 2. Set `SHADOWMCP_STATE_DIR` to a new private demo directory. Run `shadowmcp dashboard`, visit `http://127.0.0.1:8501` and sign in with the new `dashboard.token` from that directory. The operator console uses its own `ui.token`. Keep both tokens private. The demo accepts `--port` and the legacy `--server.port` spelling. Server-wide quarantine and review decisions also require `SHADOWMCP_OPERATOR_PASSCODE` configured before launch. Leave it unset to lock those actions. Use only synthetic inputs. A wheel without the separate example runs inert fixture calls. Only set `SHADOWMCP_DEMO_TARGET` to an explicitly trusted directory. The example loads Python code from that location.
+
+### Check the desktop tray
+
+1. In step 2, use the `[desktop]` extra and replace `& $sm ui` with `& $sm desktop`. Keep the desktop process running. The sign-in window opens on launch.
+2. Find the shield near the clock, including under **Show hidden icons**. Its lower dot indicates green for enforcement, blue for audit only, amber for pending review and red for quarantine. The menu lists recent tool names. Use a private workstation.
+3. Right-click the shield and choose **Test notification**. Expect a ShadowMCP banner saying “Test notification. No action required.” This check does not call a model, change enforcement or write an audit event. If your desktop supports banner clicks, click the banner to open the console. Sign-in is still required.
+4. If a banner is missing, check [Windows notification settings](https://support.microsoft.com/en-us/windows/experience/notifications-and-do-not-disturb-in-windows), including the main Notifications switch, sender banners and Do not disturb. An unavailable test action indicates the tray reports no message support. A successful request cannot guarantee a visible banner. Keep monitoring **Live events** and the review queue.
+
+New honeypot and tool definition drift alerts use generic wording, even at sign-in. Safe events stay silent. The tray groups bursts and requests at most one automatic banner every ten seconds. A yellow exclamation mark and a **High risk event recorded** menu label remain until you open the console through the tray or a supported banner, or quit the tray. Clearing the indicator does not resolve reviews. Relaunching the tray does not replay past events.
 
 ## 2. Start the operator console
 

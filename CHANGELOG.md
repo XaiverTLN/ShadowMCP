@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4 - desktop alert delivery
+
+- The tray checks new high-risk events even at the login screen and with no dashboard tabs open. Opening extra tabs no longer duplicates OS alerts. Historical events stay silent on startup.
+- The shield keeps an alert marker when the OS suppresses a banner. Open the console from the tray or click a supported banner to clear the marker. Use **Test notification** to check your workstation without generating an audit event.
+
 ## 1.0.3 - remove the affected optional image stack
 
 - Migrated the original demo to authenticated NiceGUI and the system tray to PySide6 Essentials. Removed Streamlit, pystray and Pillow from all extras. Use a new environment to avoid retaining old packages.

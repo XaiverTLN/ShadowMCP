@@ -16,7 +16,7 @@ def status(locked: bool, busy: bool, audit: bool) -> str:
     return "quarantine" if locked else "review" if busy else "audit" if audit else "enforce"
 
 
-def _icon(state: str) -> Any:
+def _icon(state: str, *, alert: bool = False) -> Any:
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygon
 
@@ -35,6 +35,12 @@ def _icon(state: str) -> Any:
         pen.setPen(QPen(QColor("#111827"), 2))
         pen.setBrush(QColor(_COLORS[state]))
         pen.drawEllipse(41, 41, 21, 21)
+        if alert:
+            pen.setBrush(QColor("#fbbf24"))
+            pen.drawEllipse(1, 1, 26, 26)
+            pen.setPen(QPen(QColor("#111827"), 4))
+            pen.drawLine(14, 7, 14, 15)
+            pen.drawPoint(14, 21)
     finally:
         pen.end()
     return QIcon(image)
@@ -54,7 +60,23 @@ def _run(pipe: Connection) -> None:
     menu = QMenu()
     open_action = menu.addAction("Open ShadowMCP")
     menu.setDefaultAction(open_action)
-    open_action.triggered.connect(lambda: pipe.send_bytes(b"open"))
+    state = "enforce"
+    alert = False
+
+    def update_icon() -> None:
+        tray.setIcon(_icon(state, alert=alert))
+        suffix = " | High risk event recorded" if alert else ""
+        tray.setToolTip(f"ShadowMCP | {state.title()}{suffix}")
+        open_action.setText("Open ShadowMCP" + suffix)
+
+    def open_console() -> None:
+        nonlocal alert
+        pipe.send_bytes(b"open")
+        if alert:
+            alert = False
+            update_icon()
+
+    open_action.triggered.connect(open_console)
     locked = menu.addAction("Quarantine")
     locked.setCheckable(True)
     locked.triggered.connect(lambda checked: pipe.send_bytes(b"lock" if checked else b"release"))
@@ -66,21 +88,29 @@ def _run(pipe: Connection) -> None:
     for item in recent:
         item.setEnabled(False)
     menu.addSeparator()
+    test_action = menu.addAction("Test notification")
+    test_action.setEnabled(tray.supportsMessages())
+    test_action.triggered.connect(lambda: tray.showMessage("ShadowMCP", "Test notification. No action required."))
     menu.addAction("Quit ShadowMCP").triggered.connect(lambda: pipe.send_bytes(b"quit"))
     tray.activated.connect(lambda reason: open_action.trigger()
                            if reason == QSystemTrayIcon.ActivationReason.DoubleClick else None)
+    tray.messageClicked.connect(open_action.trigger)
     tray.setContextMenu(menu)
 
     def receive() -> None:
+        nonlocal state, alert
         try:
             while pipe.poll():
                 data = pipe.recv_bytes(8192)
                 if data == b"notify":
-                    tray.showMessage("ShadowMCP", "High risk event recorded. Open the console.")
+                    alert = True
+                    update_icon()
+                    if tray.supportsMessages():
+                        tray.showMessage("ShadowMCP", "High risk event recorded. Open the console.",
+                                         QSystemTrayIcon.MessageIcon.Warning)
                     continue
                 state, quarantine, audit_mode, names = json.loads(data)
-                tray.setIcon(_icon(state))
-                tray.setToolTip(f"ShadowMCP | {state.title()}")
+                update_icon()
                 locked.setChecked(quarantine)
                 audit.setChecked(audit_mode)
                 for i, action in enumerate(recent):
@@ -113,6 +143,7 @@ class DesktopTray:
         self._ready = False
         self._closed = False
         self._notify = False
+        self._next_alert = 0.0
         context = multiprocessing.get_context("spawn")
         self.pipe, child = context.Pipe()
         self.process = context.Process(target=_run, args=(child,), daemon=True)
@@ -136,16 +167,19 @@ class DesktopTray:
                     self.action(command.decode("ascii"))
                     self._previous = b""
                     self._next_update = 0
-            if self._ready and time.monotonic() >= self._next_update:
-                self._next_update = time.monotonic() + 2
+            now = time.monotonic()
+            if self._ready and now >= self._next_update:
+                self._next_update = now + 0.5
                 packet = json.dumps(self.snapshot()).encode("ascii")
-                if self._notify:
-                    self.pipe.send_bytes(b"notify")
-                    self._notify = False
                 if packet != self._previous:
                     self.pipe.send_bytes(packet)
                     self._ready = False
                     self._previous = packet
+            # Wait for the child to show the icon. Combine bursts into one pending alert.
+            if self._ready and self._previous and self._notify and now >= self._next_alert:
+                self.pipe.send_bytes(b"notify")
+                self._notify = False
+                self._next_alert = now + 10
         except (OSError, EOFError):
             print("System tray unavailable. The local console remains available.", file=sys.stderr)
             self.stop()

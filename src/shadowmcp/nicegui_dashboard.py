@@ -373,11 +373,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     render()
                     if any(r["event_type"] in {"UNCONFIRMED_TOOL", "RUG_PULL_DETECTED"} for r in updates):
                         pins_panel.refresh()
-                    if any("HONEYPOT" in r["governance_tier"] for r in updates) and time.monotonic() - last_pin_refresh > 10:
+                    if (any("HONEYPOT" in r["governance_tier"] or r["event_type"] == "RUG_PULL_DETECTED"
+                            for r in updates) and time.monotonic() - last_pin_refresh > 10):
                         last_pin_refresh = time.monotonic()
                         ui.notify("High risk event recorded. Check Live events.", type="warning")
-                        if tray_icon:
-                            tray_icon.notify()
             except (OSError, ValueError, sqlite3.Error):
                 mode.set_text("CHECK STORAGE OR POLICY")
                 modal.close()
@@ -423,6 +422,7 @@ def _start_tray(port: int, *, native_window: bool, store: SQLiteStore, policy_pa
             window = getattr(getattr(app, "native", None), "main_window", None)
             if native_window and window is not None:
                 window.show()
+                window.restore()
             else:
                 webbrowser.open(f"http://127.0.0.1:{port}/", new=1)
         elif command == "quit":
@@ -434,16 +434,23 @@ def _start_tray(port: int, *, native_window: bool, store: SQLiteStore, policy_pa
             policy.mode = "audit" if command == "audit" else "enforce"
             write_policy(policy_path, policy)
 
+    # One cursor per tray, independent of page sessions. Ignore pre-launch history.
+    cursor, _, _ = store.tray_events()
+    configuration = PolicyManager(policy_path)
+
     def snapshot() -> tuple[str, bool, bool, list[str]]:
+        nonlocal cursor
         busy = bool(store.pending_reviews(limit=1))
         locked = bool(store.get_flag("server_quarantined", False))
-        audit = PolicyManager(policy_path).policy.mode == "audit"
-        names = [" ".join(_short(r["tool_name"], 60).split())
-                 for r in reversed(store.get_events(latest=True, limit=3))]
+        audit = configuration.policy.mode == "audit"
+        cursor, recent, alert = store.tray_events(cursor)
+        if alert:
+            tray.notify()
+        names = [" ".join(_short(name, 60).split()) for name in recent]
         return status(locked, busy, audit), locked, audit, names
 
     tray = DesktopTray(action, snapshot)
-    app.timer(0.2, tray.poll)
+    app.timer(0.1, tray.poll)
     return tray
 
 

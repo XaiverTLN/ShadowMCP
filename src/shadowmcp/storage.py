@@ -367,6 +367,18 @@ class SQLiteStore:
         finally:
             conn.close()
 
+    def tray_events(self, after_seq: int | None = None) -> tuple[int, list[str], bool]:
+        """Read recent names and check the full new interval without loading event payloads."""
+        with self._reader() as conn:
+            rows = conn.execute("SELECT seq, tool_name FROM events ORDER BY seq DESC LIMIT 3").fetchall()
+            latest = int(rows[0]["seq"]) if rows else 0
+            alert = after_seq is not None and latest > after_seq and conn.execute(
+                """SELECT 1 FROM events WHERE seq > ? AND seq <= ?
+                   AND (instr(governance_tier, 'HONEYPOT') > 0 OR event_type = 'RUG_PULL_DETECTED')
+                   LIMIT 1""", (after_seq, latest),
+            ).fetchone() is not None
+            return latest, [row["tool_name"] for row in rows], alert
+
     def get_event(self, event_id: str) -> dict[str, Any] | None:
         """Read one event by ID without loading the full audit history."""
         conn = self.connect()
