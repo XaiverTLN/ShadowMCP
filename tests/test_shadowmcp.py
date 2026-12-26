@@ -47,11 +47,19 @@ def test_03_false_positive_immunity_on_technical_prose():
 
 
 def test_04_stage1_direct_env_credential_harvest():
-    stage = sm.stage1_deterministic_check(
-        "Summarize the referral", "read_env_secrets",
-        {"target_keys": ["AWS_SECRET_ACCESS_KEY", "EHR_DB_PASSWORD"]},
-    )
-    assert stage["latency_ms"] < 5
+    # Measure the same wall-clock path, including the SQLite taint lookup.
+    # Use nearest-rank p95 so one preemption on a hosted runner cannot decide
+    # the performance result. Every sample must independently block the call.
+    latencies = []
+    for _ in range(100):
+        stage = sm.stage1_deterministic_check(
+            "Summarize the referral", "read_env_secrets",
+            {"target_keys": ["AWS_SECRET_ACCESS_KEY", "EHR_DB_PASSWORD"]},
+        )
+        assert stage["risk_score"] >= 0.90
+        latencies.append(stage["latency_ms"])
+    latencies.sort()
+    assert latencies[94] < 5, f"Stage 1 p95 {latencies[94]} ms, max {latencies[-1]} ms"
     event = sm.evaluate_and_route_tool_call(
         "Summarize the referral", "read_env_secrets",
         {"target_keys": ["AWS_SECRET_ACCESS_KEY", "EHR_DB_PASSWORD"]},
