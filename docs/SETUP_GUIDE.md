@@ -48,7 +48,7 @@ The repository's `requirements.txt` installs the console profile. The developmen
 | `[desktop]` | `shadowmcp desktop` | Native window with a Qt system tray. Use `shadowmcp ui --tray` for web mode with a tray. |
 | `[all]` | Choose any of the above | Includes all runtime profiles and Google ADK. Development tools remain separate. |
 
-Replace `[console]` with the chosen extra in step 1. On Windows, use WebView2 for a native window. The tray uses PySide6 Essentials and requires a desktop with a system tray. A missing taskbar or headless server can leave the console running without an icon. Check the tray menu and notifications on the target device. The menu can enable audit-only mode, which allows risky calls.
+Replace `[console]` with the chosen extra in step 1. On Windows, use WebView2 for a native window. The tray uses PySide6 Essentials and requires a desktop with a system tray. On Linux the tray also requires [Qt runtime libraries](https://doc.qt.io/qt-6/linux-requirements.html) including OpenGL, EGL and XKB. A missing taskbar or headless server can leave the console running without an icon. Check the tray menu and notifications on the target device. The menu can enable audit-only mode, which allows risky calls.
 
 **Upgrading from 1.0.2 or earlier.** Make a new virtual environment. A pip upgrade can leave Pillow, pystray and Streamlit installed. Other projects may still need those packages. The demo launcher now uses NiceGUI. Replace `streamlit run app.py` with `shadowmcp dashboard` or `python app.py` in a checkout. Streamlit configuration files no longer control this app.
 

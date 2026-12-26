@@ -9,6 +9,12 @@ import pytest
 from shadowmcp import desktop_tray, nicegui_dashboard, ui_safety
 
 
+def _tray_error(result):
+    # GitHub shows just the first line of a failed assertion in its annotation.
+    last = result.stderr.strip().splitlines()
+    return f"Qt child exited {result.returncode} / {last[-1][:220] if last else 'no diagnostics'}"
+
+
 def test_tray_priority_and_missing_dependency(monkeypatch):
     assert desktop_tray.status(True, True, True) == "quarantine"
     assert desktop_tray.status(False, True, True) == "review"
@@ -39,7 +45,7 @@ assert 'PIL' not in sys.modules
 """
     result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,
                             env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, timeout=60)
-    assert result.returncode == 0, result.stderr[-1200:]
+    assert result.returncode == 0, _tray_error(result)
 
 
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="Desktop extra requires Python 3.11+")
@@ -74,7 +80,7 @@ parent.close()
 """
     result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True,
                             env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, timeout=45)
-    assert result.returncode == 0, result.stderr[-1200:]
+    assert result.returncode == 0, _tray_error(result)
 
 
 def test_tray_sends_bounded_status_and_ignores_unknown_commands():
