@@ -4,9 +4,13 @@
 
 Use this software on systems you administer or have explicit permission to test. The supported pilot is one local operator with a synthetic stdio server. Exposing the dashboard, IPC port or SQLite directory to a network is outside that boundary.
 
-## Dependency advisory for 1.0.1
+## Dependency advisory for 1.0.2
 
-The full optional dependency audit reported Pillow 13.0.0 under [GHSA-rr9w-vmjp-9cg9](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9), with no fixed build available from PyPI at the time of testing. [Pillow lists 13.1.0 as the patched version](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9). The Streamlit and tray extras pull in Pillow. This is a dependency finding. Exploitability through ShadowMCP was not established. Keep those extras out of the pilot. Install only the core or `[console]` into a fresh environment. Recheck the resolved dependency tree on the intended platform. The console and full dependency audits run independently on every push to main or master. The full audit also runs on pull requests, weekly and before publishing. An all-extras failure remains a release blocker, including when the console check passes. No vulnerability is exempted. When the fix is available, verify the newly resolved version, rerun both checks and repeat the desktop and Streamlit tests before promotion.
+The full optional dependency audit reported Pillow 13.0.0 under [GHSA-rr9w-vmjp-9cg9](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9), with no fixed build available from PyPI at the time of testing. [Pillow lists 13.1.0 as the patched version](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9). The Streamlit and tray extras pull in Pillow. The affected operation involves arithmetic on image data. ShadowMCP does not need it. In 1.0.2 those dedicated UI processes refuse imports of `PIL.ImageMath` and `PIL._imagingmath` on affected versions. They refuse startup if those modules are already loaded. This containment applies only to those processes. It does not patch the installed library or clear the audit.
+
+Keep the tray, Streamlit and all-extras installs out of the pilot. Install the core, `[console]` or `[native]` in a clean environment. Python 3.10 is supported for the headless program only. Its older UI stack resolves vulnerable Pillow and [orjson](https://osv.dev/vulnerability/PYSEC-2026-4404) builds. Use Python 3.11 or newer for UI and full development environments. The current NiceGUI requirement avoids that orjson dependency. The development profile also requires filelock 4.3 or newer.
+
+The console, native and full dependency audits run independently on every push to main or master, on pull requests and weekly. The full audit also runs before publishing. An all-extras failure remains a release blocker. No vulnerability is exempted. When the fixed Pillow build is available, verify the resolved version, run the full audit and repeat the desktop and Streamlit tests before promotion.
 
 ## Scope
 

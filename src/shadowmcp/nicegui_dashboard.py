@@ -10,6 +10,7 @@ import sys
 import time
 import webbrowser
 from collections.abc import Sequence
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from .console_auth import ConsoleAuth
 from .notifier import LocalControlServer
 from .policy import PolicyManager, policy_hash, write_policy
 from .storage import SQLiteStore, default_state_dir, issue_ipc_token
+from .ui_safety import require_ui_python, restrict_image_math
 
 
 def _short(value: Any, limit: int = 160) -> str:
@@ -28,7 +30,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Launch the loopback NiceGUI dashboard; ``--native`` uses a desktop window."""
     parser = argparse.ArgumentParser(prog="shadowmcp nicegui-dashboard")
     parser.add_argument("--port", type=int, default=int(os.getenv("SHADOWMCP_NICEGUI_PORT", "8765")))
-    parser.add_argument("--native", action="store_true", help="open a native desktop window (requires the desktop extra)")
+    parser.add_argument("--native", action="store_true", help="open a native window without the tray (native extra)")
     parser.add_argument("--tray", action="store_true", help="add a system-tray menu (requires the desktop extra)")
     parser.add_argument("--mode", choices=("web", "desktop"), default="web")
     parser.add_argument("--host", choices=["127.0.0.1"], default="127.0.0.1")
@@ -37,6 +39,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         options.native = options.tray = True
     if not 1024 <= options.port <= 65535:
         parser.error("--port must be between 1024 and 65535")
+
+    require_ui_python()
+    if options.native and find_spec("webview") is None:
+        parser.error("Native windows require the native or desktop extra")
+    if options.tray:
+        if find_spec("pystray") is None:
+            parser.error("The tray requires the desktop extra. Use --native for a window without a tray.")
+        restrict_image_math()
 
     try:
         from nicegui import app, ui

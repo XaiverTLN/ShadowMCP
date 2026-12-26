@@ -1,4 +1,4 @@
-# ShadowMCP 1.0.1 release audit and handoff
+# ShadowMCP 1.0.2 release audit and handoff
 
 Reviewed 25 December 2026 against all 33 pages of the supplied **ShadowMCP v1.0 engineering specification**. This tracks the original repository and its existing public API. It records implementation differences and evidence rather than treating a passing unit test as proof of a deployment.
 
@@ -29,7 +29,14 @@ Reviewed 25 December 2026 against all 33 pages of the supplied **ShadowMCP v1.0 
 7. **Inert deception.** Synthetic addresses, invalid identifying numbers, random internal IDs and no active beacons. Synthetic lab stays separate. The console can redact decoy text as well as real secrets.
 8. **Supply chain.** Full commit pins on workflow actions, least workflow permissions, static analysis and dependency audits, OIDC publishing with attestations, private disclosure guidance. All-extras audit is intentionally strict.
 
-## Recorded pilot results
+## Follow-up on security and platform checks
+
+- Python 3.10 retains the proxy, CLI and SDK compatibility tests. The graphical profiles require Python 3.11+ because the last compatible 3.10 UI dependencies have published advisories. Only UI-specific integration tests are excluded from the headless job. The suite also verifies unsupported GUI startup is refused.
+- The web console and tray-free native window use NiceGUI 4.2 or newer. Both have dedicated security checks. The optional Streamlit and tray profiles restrict the affected Pillow modules and still participate in the strict all-extras audit on every push.
+- Push and pull request jobs use macOS 15 Intel to avoid ARM64 runner allocation cancellations. Weekly and manual runs check Apple Silicon. All four Python versions remain in the matrix with Windows and Linux. Revisit the macOS Intel label before GitHub retires the image.
+- See the latest [security and package builds](https://github.com/XaiverTLN/ShadowMCP/actions/workflows/security-build.yml) and [platform results](https://github.com/XaiverTLN/ShadowMCP/actions/workflows/ci.yml) for evidence on a given commit.
+
+## Recorded 1.0.1 pilot results
 
 - Windows, Python 3.10 and 3.14. All 103 tests passed on each interpreter. The 3.14 run treated resource warnings as errors and measured 62% in-process line coverage. Subprocess and browser exercises are separate.
 - The built 1.0.1 wheel passed an installed CLI exercise with an isolated profile and Chrome. Tested initial discovery with the console closed, manual pin actions, one-time approval, Escape, 45-second expiry, global quarantine, launch via the generated VS Code command, three export formats and a stopped database restore. The original and restored audit checks both verified 17 records. The VS Code editor itself was not driven.

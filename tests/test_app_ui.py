@@ -1,19 +1,22 @@
 """Offline Streamlit smoke coverage for the presentation-critical UI path."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
-from streamlit.testing.v1 import AppTest
+import pytest
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 
 
 def html_values(app):
-    # Streamlit 1.65 (Python 3.10) exposes HTML through the generic element API.
     return [str(item.proto.body) for item in app.get("html")]
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="Streamlit profile requires Python 3.11+")
 def test_dashboard_preset_and_accessible_event_summary(monkeypatch, tmp_path):
+    from streamlit.testing.v1 import AppTest
+
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setenv("SHADOWMCP_REQUIRE_BYOK", "1")
     monkeypatch.setenv("SHADOWMCP_DETERMINISTIC_PRESETS", "1")

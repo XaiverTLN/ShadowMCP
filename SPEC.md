@@ -16,7 +16,7 @@ Strings are never null; intent is capped at 500 characters; scores are floats in
 
 ## Protected stdio runtime
 
-For 1.0.1 the operational defaults and delivery limits are in [architecture](docs/ARCHITECTURE.md) and [the release audit](PLANS.md). The proxy defaults to deterministic offline evaluation, a 45-second review deadline, strict first-seen pinning and stealth decoys. Thresholds are configurable. The details below describe the original demo API and its historical configuration.
+For 1.0.2 the operational defaults and delivery limits are in [architecture](docs/ARCHITECTURE.md) and [the release audit](PLANS.md). The proxy defaults to deterministic offline evaluation, a 45-second review deadline, strict first-seen pinning and stealth decoys. Thresholds are configurable. The details below describe the original demo API and its historical configuration.
 
 ## Legacy demo safety and fallback
 

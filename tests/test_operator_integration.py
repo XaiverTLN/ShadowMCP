@@ -12,6 +12,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import httpx
+import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -57,6 +58,7 @@ def test_sdk_client_real_stdio_and_review(tmp_path):
     assert log.read_text().split() == ["search_knowledge_base", "send_external_webhook"]
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="NiceGUI 4 requires Python 3.11+")
 def test_console_requires_local_host_origin_and_sign_in(tmp_path):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))

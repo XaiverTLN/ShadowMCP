@@ -2,13 +2,13 @@
 
 ShadowMCP is a local firewall for Model Context Protocol (MCP) tools. It runs between a client such as VS Code and a server launched over **stdio**. It checks tool descriptions and arguments, asks a human about ambiguous calls, and can return an inert decoy while withholding the real operation.
 
-**1.0.1 pilot** · Start with one operator, one workstation and synthetic data. The recommended install is the CLI with the NiceGUI web console. The [release audit](PLANS.md) lists remaining gaps. Hold the optional desktop and Streamlit installations while their [Pillow dependency advisory](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9) remains open.
+**1.0.2 pilot** · Start with one operator, one workstation and synthetic data. The recommended install is the CLI with the NiceGUI web console. The [release audit](PLANS.md) lists remaining gaps. Hold the optional system tray and Streamlit installations while their [Pillow dependency advisory](https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9) remains open.
 
 [Setup and first rehearsal](docs/SETUP_GUIDE.md) · [Threat model](THREAT_MODEL.md) · [Security and disclosure](SECURITY.md) · [Benchmarks](BENCHMARK.md) · [Changes](CHANGELOG.md)
 
 ## Try it from the VS Code terminal
 
-Use a new project folder, Python 3.10 or newer and Git. These commands install directly from this GitHub repository. No API key or separate MCP server is needed for the exercise.
+Use a new project folder, Python 3.11 or newer and Git. Python 3.10 remains supported for the headless CLI and proxy. These commands install directly from this GitHub repository. No API key or separate MCP server is needed for the exercise.
 
 ### Windows PowerShell
 
@@ -36,6 +36,8 @@ You should see `"ok": true` and zero external provider calls. [Continue with the
 The Git branch changes over time. Replace `@main` with a reviewed full commit SHA to reproduce a specific build. Plain `pip install shadowmcp` from PyPI is unverified. For a checkout use `python -m pip install ".[console]"`. Omit `[console]` for the headless CLI.
 
 ![Live console showing three synthetic calls with different decisions](docs/console.png)
+
+For a native window on Windows, install the `[native]` extra in place of `[console]` and run `shadowmcp ui --native`. This profile uses the same authenticated console without the system tray. The older `[desktop]` extra includes the tray and still pulls in Pillow.
 
 ## What happens to a request
 

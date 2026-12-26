@@ -15,6 +15,8 @@ python -m pip install -e ".[all,dev]"
 
 On macOS and Linux, use `python3 -m venv .venv` and `. .venv/bin/activate`.
 
+For Python 3.10 headless development use `python -m pip install -e ".[test]"` and `python -m pytest tests -q`. The graphical and full development profiles require Python 3.11 or newer. Run the complete audit from the full environment.
+
 ## Checks before a change
 
 ```shell

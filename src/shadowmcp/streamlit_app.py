@@ -30,6 +30,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from shadowmcp.ui_safety import require_ui_python, restrict_image_math
+
+require_ui_python()
+restrict_image_math()
 st.set_page_config(
     page_title="ShadowMCP // SOC Command Center",
     page_icon="🛡️",

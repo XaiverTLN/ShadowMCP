@@ -10,8 +10,11 @@ from collections.abc import Sequence
 from importlib.resources import files as package_files
 from pathlib import Path
 
+from .ui_safety import require_ui_python
+
 
 def main(argv: Sequence[str] | None = None) -> int:
+    require_ui_python()
     app_resource = package_files("shadowmcp").joinpath("streamlit_app.py")
     if not app_resource.is_file():
         raise RuntimeError("ShadowMCP dashboard module is missing from this installation.")

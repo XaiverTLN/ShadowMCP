@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2 - dependency and platform hardening
+
+- Added a Pillow-free native window profile for Windows. The console, native and full optional dependency audits run separately.
+- Restricted the affected image arithmetic modules in the optional Streamlit and system tray processes. The full audit still blocks release until a patched Pillow build is available.
+- Kept Python 3.10 support for the CLI and proxy. Graphical installations now require Python 3.11+ and NiceGUI 4.2+ to avoid the older vulnerable dependency set.
+- Moved push and pull request macOS tests to Intel runners. Scheduled and manual runs cover Apple Silicon. Added regression tests for dependency isolation and UI startup.
+
 ## 1.0.1 - local business pilot
 
 - Added the smaller NiceGUI `console` extra, token sign-in, live event inspector, policy draft testing, pin comparison, approval countdown, emergency stop and audit downloads.

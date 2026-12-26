@@ -15,10 +15,11 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from . import __version__
 from .policy import PolicyManager, policy_hash, write_policy
 from .storage import SQLiteStore, default_state_dir
 
-VERSION = "1.0.1"
+VERSION = __version__
 
 
 def _default_policy_path() -> Path:
